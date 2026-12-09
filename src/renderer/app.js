@@ -2272,6 +2272,45 @@ function renderDepsResult() {
     cbox.append(el('div', 'dep-hint', T('这些库需要自行编译安装，AutoED 只负责找出来。')))
   }
   box.append(cbox)
+
+  // CMake / CLion
+  const cm = r.cmake
+  if (cm) {
+    const cbox2 = el('div', 'dep-block')
+    cbox2.append(el('div', 'dep-block__title', T('CMake 依赖（CLion）')))
+
+    if (!cm.detected && !cm.missing.length) {
+      cbox2.append(el('div', 'dep-hint', T('未检测到 CMake 项目')))
+    } else {
+      const tc = cm.toolchain || {}
+      const tcText = [
+        `cmake ${tc.cmake ? '✓' : '✗'}`,
+        `${T('编译器')} ${tc.compiler ? '✓' : '✗'}`,
+        `${T('构建器')} ${tc.builder ? '✓' : '✗'}`
+      ].join('　·　')
+      cbox2.append(el('div', 'dep-hint', `${T('工具链')}：${tcText}`))
+
+      if (cm.vcpkg && cm.vcpkg.length) {
+        cbox2.append(el('div', 'dep-hint', `vcpkg.json：${cm.vcpkg.join(', ')}`))
+      }
+
+      if (!cm.missing.length) {
+        cbox2.append(el('div', 'dep-block__empty', T('CMake 依赖都能找到')))
+      } else {
+        for (const m of cm.missing) {
+          const row = el('div', 'dep-row dep-row--c')
+          row.append(el('span', 'dep-row__name', m.name))
+          row.append(el('span', 'dep-row__to', m.hint || ''))
+          row.append(el('span', 'dep-row__files', `${m.fileCount} 处`))
+          cbox2.append(row)
+        }
+        cbox2.append(
+          el('div', 'dep-hint', T('这些是 CMake 包，需要 vcpkg 或官方 SDK 安装后配置 CMAKE_PREFIX_PATH；AutoED 只负责找出来。'))
+        )
+      }
+    }
+    box.append(cbox2)
+  }
 }
 
 async function loadPythons() {

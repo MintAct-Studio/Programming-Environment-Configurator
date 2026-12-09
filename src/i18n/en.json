@@ -500,5 +500,12 @@
   "稍后": "Later",
   "已开启开机自动检测": "Startup check enabled",
   "已关闭开机自动检测": "Startup check disabled",
-  "开机自动检测": "Check on startup"
+  "开机自动检测": "Check on startup",
+  "CMake 依赖（CLion）": "CMake libraries (CLion)",
+  "未检测到 CMake 项目": "No CMake project detected",
+  "工具链": "Toolchain",
+  "编译器": "Compiler",
+  "构建器": "Builder",
+  "CMake 依赖都能找到": "All CMake packages were found",
+  "这些是 CMake 包，需要 vcpkg 或官方 SDK 安装后配置 CMAKE_PREFIX_PATH；AutoED 只负责找出来。": "These are CMake packages: install them with vcpkg or the official SDK, then set CMAKE_PREFIX_PATH. This tool only reports them."
 }

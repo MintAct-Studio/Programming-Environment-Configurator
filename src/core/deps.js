@@ -117,6 +117,7 @@ const C_HEADER_HINTS = {
 async function collectFiles(root) {
   const py = []
   const c = []
+  const cmake = []
   let count = 0
 
   async function walk(dir, depth) {
@@ -141,13 +142,16 @@ async function collectFiles(root) {
         } else if (['.c', '.h', '.cpp', '.hpp', '.cc'].includes(ext)) {
           c.push(full)
           count += 1
+        } else if (ext === '.cmake' || ent.name === 'CMakeLists.txt' || ent.name === 'vcpkg.json') {
+          cmake.push(full)
+          count += 1
         }
       }
     }
   }
 
   await walk(root, 0)
-  return { py, c }
+  return { py, c, cmake }
 }
 
 /** 从 Python 源码里抽 import 的顶层模块名 */
@@ -243,6 +247,135 @@ async function listPythons(installRoot) {
   push(path.join(pyRoot, 'python.exe'), 'Python')
   return out
 }
+
+/* ------------------------- CMake / CLion ------------------------- */
+
+/** find_package 名称 → vcpkg 包名 / 安装提示 */
+const CMAKE_HINTS = {
+  OpenCV: 'vcpkg install opencv4',
+  Qt5: 'Qt5 SDK 或 vcpkg install qt5-base',
+  Qt6: 'Qt6 SDK 或 vcpkg install qtbase',
+  SDL2: 'vcpkg install sdl2',
+  SDL: 'vcpkg install sdl2',
+  Boost: 'vcpkg install boost',
+  SFML: 'vcpkg install sfml',
+  glfw3: 'vcpkg install glfw3',
+  GLFW: 'vcpkg install glfw3',
+  Vulkan: 'Vulkan SDK',
+  CUDA: 'CUDA Toolkit',
+  OpenGL: '通常随显卡驱动提供',
+  GLEW: 'vcpkg install glew',
+  spdlog: 'vcpkg install spdlog',
+  fmt: 'vcpkg install fmt',
+  nlohmann_json: 'vcpkg install nlohmann-json',
+  'yaml-cpp': 'vcpkg install yaml-cpp',
+  protobuf: 'vcpkg install protobuf',
+  gRPC: 'vcpkg install grpc',
+  Eigen3: 'vcpkg install eigen3',
+  PCL: 'vcpkg install pcl',
+  VTK: 'vcpkg install vtk',
+  FFmpeg: 'vcpkg install ffmpeg',
+  GTest: 'vcpkg install gtest',
+  Catch2: 'vcpkg install catch2',
+  pybind11: 'vcpkg install pybind11',
+  ZLIB: 'vcpkg install zlib',
+  OpenSSL: 'vcpkg install openssl',
+  CURL: 'vcpkg install curl',
+  SQLite3: 'vcpkg install sqlite3',
+  Threads: null
+}
+
+/** 从 CMakeLists / *.cmake 里抽 find_package 与 pkg_check_modules */
+function parseCmakeDeps(src) {
+  const out = new Set()
+  const fp = /\bfind_package\s*\(\s*([A-Za-z_][\w.-]*)/g
+  let m
+  while ((m = fp.exec(src))) out.add(m[1])
+  const pc = /\bpkg_check_modules\s*\(\s*[A-Za-z_][\w]*\s+([^)]+)\)/g
+  while ((m = pc.exec(src))) {
+    for (const part of m[1].split(/\s+/)) {
+      if (/^[A-Za-z_][\w.+-]*$/.test(part) && !/^(REQUIRED|QUIET|IMPORTED_TARGET)$/.test(part)) out.add(part)
+    }
+  }
+  return out
+}
+
+/** CMake 的搜索前缀：环境变量 + vcpkg + 安装目录 + 常见 SDK 位置 */
+function cmakePrefixes(installRoot) {
+  const dirs = []
+  const push = (p) => {
+    if (p && fs.existsSync(p) && !dirs.includes(p)) dirs.push(p)
+  }
+  for (const p of String(process.env.CMAKE_PREFIX_PATH || '').split(';')) push(p.trim())
+  if (installRoot) {
+    push(path.join(installRoot, 'vcpkg', 'installed', 'x64-windows'))
+    push(path.join(installRoot, 'vcpkg', 'installed', 'x86-windows'))
+    push(path.join(installRoot, 'msys64', 'mingw64'))
+    push(installRoot)
+  }
+  for (const p of ['C:\\vcpkg\\installed\\x64-windows', 'C:\\Qt', 'C:\\Program Files\\OpenCV',
+    'C:\\Program Files\\opencv', 'C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA',
+    'C:\\Program Files (x86)\\Microsoft Visual Studio']) push(p)
+  return dirs
+}
+
+/** 在若干前缀里找某个包的 CMake 配置文件（限深度、限量） */
+async function findCmakePackage(name, dirs) {
+  const targets = [
+    `${name}Config.cmake`,
+    `${name.toLowerCase()}-config.cmake`,
+    `${name.toLowerCase()}Config.cmake`
+  ]
+  let visited = 0
+
+  async function walk(dir, depth) {
+    if (depth > 5 || visited > 4000) return false
+    let entries
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true })
+    } catch {
+      return false
+    }
+    for (const ent of entries) {
+      if (visited > 4000) return false
+      visited += 1
+      const full = path.join(dir, ent.name)
+      if (ent.isFile() && targets.includes(ent.name)) return true
+      if (ent.isDirectory()) {
+        const lower = ent.name.toLowerCase()
+        if (lower === 'node_modules' || lower === '.git' || lower === 'src' || lower === 'build') continue
+        if (await walk(full, depth + 1)) return true
+      }
+    }
+    return false
+  }
+
+  for (const d of dirs) {
+    if (await walk(d, 0)) return true
+  }
+  return false
+}
+
+/** 工具链检查：cmake / 编译器 / 构建器 */
+function checkToolchain() {
+  const which = (names) => {
+    const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : ['']
+    for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+      for (const n of names) {
+        for (const ext of exts) {
+          const full = path.join(dir, n + ext)
+          if (fs.existsSync(full)) return full
+        }
+      }
+    }
+    return null
+  }
+  return {
+    cmake: which(['cmake']),
+    compiler: which(['g++', 'clang++', 'cl']),
+    builder: which(['ninja', 'mingw32-make', 'make'])
+  }
+}
 /** 一次性问 Python：这些模块哪些没装 */
 function checkPythonModules(pythonExe, modules) {
   return new Promise((resolve, reject) => {
@@ -288,7 +421,7 @@ async function scan({ folder, installRoot, pythonExe }) {
   const stat = await fsp.stat(root).catch(() => null)
   if (!stat || !stat.isDirectory()) throw new Error('目录不存在')
 
-  const { py, c } = await collectFiles(root)
+  const { py, c, cmake } = await collectFiles(root)
 
   // Python：统计模块 → 需要它的文件
   const moduleFiles = new Map()
@@ -360,10 +493,65 @@ async function scan({ folder, installRoot, pythonExe }) {
     }
   }
 
+  // ---- CMake / CLion ----
+  const cmakeNames = new Map()
+  let vcpkgDeps = []
+  for (const file of cmake.slice(0, 40)) {
+    const src = await fsp.readFile(file, 'utf8').catch(() => '')
+    if (!src) continue
+    if (path.basename(file) === 'vcpkg.json') {
+      try {
+        const doc = JSON.parse(src.replace(/^\uFEFF/, ''))
+        const add = (d) => {
+          const n = typeof d === 'string' ? d : d && d.name
+          if (n && !vcpkgDeps.includes(n)) vcpkgDeps.push(n)
+        }
+        for (const d of doc.dependencies || []) add(d)
+        for (const [n, v] of Object.entries(doc['features'] || {})) {
+          for (const d of (v && v.dependencies) || []) add(d)
+        }
+      } catch {
+        /* vcpkg.json 格式不对就跳过 */
+      }
+      continue
+    }
+    for (const name of parseCmakeDeps(src)) {
+      if (!cmakeNames.has(name)) cmakeNames.set(name, [])
+      cmakeNames.get(name).push(path.relative(root, file))
+    }
+  }
+
+  const cmakeMissing = []
+  const cmakeFound = []
+  if (cmakeNames.size) {
+    const prefixes = cmakePrefixes(installRoot)
+    for (const [name, files] of cmakeNames) {
+      if (name === 'Threads') continue // 内置，永远有
+      const ok = await findCmakePackage(name, prefixes)
+      const row = {
+        name,
+        files: files.slice(0, 4),
+        fileCount: files.length,
+        hint: CMAKE_HINTS[name] === undefined ? 'CMake 包，需自行安装并配置 CMAKE_PREFIX_PATH' : CMAKE_HINTS[name],
+        inVcpkg: vcpkgDeps.some((d) => d.toLowerCase().startsWith(name.toLowerCase()))
+      }
+      if (ok) cmakeFound.push(row)
+      else cmakeMissing.push(row)
+    }
+  }
+
   return {
     folder: root,
     pythonFiles: py.length,
     cFiles: c.length,
+    cmake: {
+      detected: cmake.some((f) => path.basename(f) === 'CMakeLists.txt'),
+      files: cmake.length,
+      found: cmakeFound,
+      missing: cmakeMissing,
+      vcpkg: vcpkgDeps,
+      toolchain: checkToolchain()
+    },
     interpreter,
     pythonError,
     checkedPython,

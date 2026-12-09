@@ -500,5 +500,12 @@
   "稍后": "Plus tard",
   "已开启开机自动检测": "Verification au demarrage activee",
   "已关闭开机自动检测": "Verification au demarrage desactivee",
-  "开机自动检测": "Verifier au demarrage"
+  "开机自动检测": "Verifier au demarrage",
+  "CMake 依赖（CLion）": "Bibliotheques CMake (CLion)",
+  "未检测到 CMake 项目": "Aucun projet CMake detecte",
+  "工具链": "Chaine d outils",
+  "编译器": "Compilateur",
+  "构建器": "Generateur",
+  "CMake 依赖都能找到": "Tous les paquets CMake sont presents",
+  "这些是 CMake 包，需要 vcpkg 或官方 SDK 安装后配置 CMAKE_PREFIX_PATH；AutoED 只负责找出来。": "Paquets CMake : installez-les via vcpkg ou le SDK officiel puis definissez CMAKE_PREFIX_PATH. Cet outil ne fait que les signaler."
 }
