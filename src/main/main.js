@@ -792,6 +792,16 @@ app.whenReady().then(async () => {
     }
   })
 
+  ipcMain.handle('deps:pickPython', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: '选择 Python 解释器（项目里的 venv 也可以）',
+      properties: ['openFile'],
+      filters: [{ name: 'Python', extensions: ['exe'] }]
+    })
+    if (canceled || !filePaths.length) return { ok: false, canceled: true }
+    return { ok: true, path: filePaths[0] }
+  })
+
   ipcMain.handle('deps:pickFolder', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: '选择项目目录',
