@@ -20,7 +20,7 @@
   "安装到": "Installer dans",
   "启动后自动探测": "détecté au démarrage",
   "导出方案 JSON": "Exporter le plan JSON",
-  "开始安装": "Installer",
+  "开始安装": "Installation de",
   "新手必读": "Première utilisation",
   "开始之前，先了解这几件事": "Quelques points avant de commencer",
   "AutoED 会改动你机器上的部分设置。下面说明它会改什么、不会改什么，以及网络和常见问题该怎么处理。": "AutoED modifie certains réglages de votre machine. Voici ce qu'il touche, ce qu'il ne touche jamais, et comment gérer les problèmes réseau.",
@@ -165,7 +165,7 @@
   "接口调试": "Débogage d'API",
   "商店安装": "Installation via le Store",
   "解压即用": "Prêt après extraction",
-  "设置失败": "Échec du réglage",
+  "设置失败": "Echec de l application",
   "解析失败": "Échec de l'analyse",
   "读取失败": "Échec de la lecture",
   "锁里要求": "Exigé par le verrou",
@@ -495,5 +495,10 @@
   "停止": "Arreter",
   "清屏": "Effacer",
   "检查目录": "Dossier",
-  "通知发送失败": "Echec de la notification"
+  "通知发送失败": "Echec de la notification",
+  "立即安装": "Installer maintenant",
+  "稍后": "Plus tard",
+  "已开启开机自动检测": "Verification au demarrage activee",
+  "已关闭开机自动检测": "Verification au demarrage desactivee",
+  "开机自动检测": "Verifier au demarrage"
 }

@@ -20,7 +20,7 @@
   "安装到": "Install to",
   "启动后自动探测": "auto-detected on start",
   "导出方案 JSON": "Export plan JSON",
-  "开始安装": "Install",
+  "开始安装": "Installing",
   "新手必读": "First run",
   "开始之前，先了解这几件事": "A few things before you start",
   "AutoED 会改动你机器上的部分设置。下面说明它会改什么、不会改什么，以及网络和常见问题该怎么处理。": "AutoED does change some settings on your machine. Below is what it touches, what it never touches, and how to deal with network issues.",
@@ -165,7 +165,7 @@
   "接口调试": "API debugging",
   "商店安装": "Store install",
   "解压即用": "Extract and run",
-  "设置失败": "Setup failed",
+  "设置失败": "Failed to apply",
   "解析失败": "Parse failed",
   "读取失败": "Read failed",
   "锁里要求": "Required by lock",
@@ -495,5 +495,10 @@
   "停止": "Stop",
   "清屏": "Clear",
   "检查目录": "Folder",
-  "通知发送失败": "Notification failed"
+  "通知发送失败": "Notification failed",
+  "立即安装": "Install now",
+  "稍后": "Later",
+  "已开启开机自动检测": "Startup check enabled",
+  "已关闭开机自动检测": "Startup check disabled",
+  "开机自动检测": "Check on startup"
 }

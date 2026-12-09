@@ -330,6 +330,28 @@ function createPanelWindow(panel, pos) {
  * 水印校验失败时的锁定窗口：只有一个退出按钮，主界面完全不创建。
  */
 /**
+ * 开机自启。
+ * Windows 下用登录项（HKCU，不需要管理员）；打包后指向 ModelEnv.exe，
+ * 开发时指向 electron.exe 并带上项目路径。
+ */
+function applyAutostart(enabled) {
+  try {
+    if (process.platform !== 'win32') return { ok: false, reason: 'unsupported' }
+    const isDev = !app.isPackaged
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      path: process.execPath,
+      args: isDev ? [path.resolve(app.getAppPath()), '--startup'] : ['--startup']
+    })
+    const now = app.getLoginItemSettings({ path: process.execPath }).openAtLogin
+    logger.info('autostart', `开机自启 ${enabled ? '开启' : '关闭'}（当前状态 ${now}）`)
+    return { ok: true, enabled: now }
+  } catch (err) {
+    logger.warn('autostart', `设置失败：${err.message}`)
+    return { ok: false, reason: err.message }
+  }
+}
+/**
  * 发一条 Windows 系统通知（右下角横幅 + 通知中心）。
  * 用户点横幅时把主窗口拉到前台，并打开对应的依赖面板。
  */
@@ -453,6 +475,7 @@ function createWindow() {
   if (process.argv.includes('--show-models')) query.models = '1'
   if (process.argv.includes('--show-deps')) query.deps = '1'
   if (process.argv.includes('--show-console')) query.console = '1'
+  if (process.argv.includes('--toast-demo')) query.toastdemo = '1'
   const conCmdArg = process.argv.find((a) => a.startsWith('--console-cmd='))
   if (conCmdArg) query.concmd = conCmdArg.slice('--console-cmd='.length)
   const depsFolderArg = process.argv.find((a) => a.startsWith('--deps-folder='))
@@ -815,6 +838,25 @@ app.whenReady().then(async () => {
     }
   })
 
+  // 界面可能还没就绪，先存一份最近一次缺失，等界面起来自己来拿
+  let lastMissingPayload = null
+  ipcMain.handle('deps:lastMissing', async () => lastMissingPayload)
+
+  // ---- 开机自启 ----
+  ipcMain.handle('autostart:get', async () => {
+    try {
+      const s = app.getLoginItemSettings({ path: process.execPath })
+      return { ok: true, enabled: s.openAtLogin }
+    } catch (err) {
+      return { ok: false, reason: err.message, enabled: false }
+    }
+  })
+  ipcMain.handle('autostart:set', async (_event, payload = {}) => {
+    const res = applyAutostart(Boolean(payload.enabled))
+    await writeSettings({ ...(await readSettings()), autostart: Boolean(payload.enabled) })
+    return res
+  })
+
   // ---- 依赖体检 ----
   const watched = new Map() // folder -> stop fn
 
@@ -898,9 +940,15 @@ app.whenReady().then(async () => {
     const folder = String(payload.folder || '').trim()
     if (!folder) return { ok: false, error: '缺少目录' }
     try {
+      const persist = async (list) => {
+        await writeSettings({ ...(await readSettings()), watchedFolders: list })
+      }
+
       if (payload.enable === false) {
         const rec = watched.get(folder)
         if (rec) { rec.stop(); watched.delete(folder) }
+        const s = await readSettings()
+        await persist((s.watchedFolders || []).filter((w) => w.folder !== folder))
         return { ok: true, watched: [...watched.keys()] }
       }
       if (!watched.has(folder)) {
@@ -970,16 +1018,25 @@ app.whenReady().then(async () => {
           // 应用内横幅：开发运行、通知被系统关闭时也能看见
           for (const w of BrowserWindow.getAllWindows()) {
             if (!w.isDestroyed()) {
-              w.webContents.send('deps:missing', {
+              lastMissingPayload = {
                 title: titleText,
                 body: bodyText,
                 folder,
-                count: missing.length
-              })
+                count: missing.length,
+                packages: missing.map((m) => m.package),
+                pythonExe: rec.pythonExe,
+                installRoot: rec.installRoot,
+                at: Date.now()
+              }
+              w.webContents.send('deps:missing', lastMissingPayload)
             }
           }
         })
         watched.set(folder, rec)
+        const s = await readSettings()
+        const list = (s.watchedFolders || []).filter((w) => w.folder !== folder)
+        list.push({ folder, pythonExe: rec.pythonExe, installRoot: rec.installRoot })
+        await persist(list)
       } else {
         // 重新启用时更新解释器
         const rec = watched.get(folder)
@@ -992,6 +1049,114 @@ app.whenReady().then(async () => {
     }
   })
 
+  // 通过内置控制台执行 pip，安装过程实时显示在控制台页面
+  ipcMain.handle('deps:installConsole', async (_event, payload = {}) => {
+    const pythonExe = String(payload.pythonExe || '')
+    const packages = Array.isArray(payload.packages) ? payload.packages.filter(Boolean) : []
+    const installRoot = String(payload.installRoot || '').trim() || pickInstallRoot()
+    if (!pythonExe) return { ok: false, error: '没找到 Python 解释器' }
+    if (!packages.length) return { ok: false, error: '没有要安装的包' }
+    if (consoleCore.isRunning()) return { ok: false, error: '控制台有命令在运行' }
+
+    const taskId = tasks.create({ kind: 'deps', title: `安装依赖（${packages.length}）` })
+    tasks.update(taskId, { percent: 10, message: packages.join(' ') })
+
+    const quoted = packages.map((p) => `"${p}"`).join(' ')
+    const command = `"${pythonExe}" -m pip install --disable-pip-version-check ${quoted}`
+    consoleCore.note(`安装依赖：${packages.join(', ')}`)
+
+    const off = consoleCore.onDone(({ code }) => {
+      off()
+      tasks.finish(taskId, code === 0 ? 'done' : 'failed', code === 0 ? '依赖安装完成' : `pip 退出码 ${code}`)
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (!w.isDestroyed()) w.webContents.send('deps:installed', { code, packages })
+      }
+    })
+
+    try {
+      consoleCore.run({ command, cwd: installRoot })
+      return { ok: true, taskId, command }
+    } catch (err) {
+      tasks.finish(taskId, 'failed', err.message)
+      return { ok: false, error: err.message }
+    }
+  })
+
+  /**
+   * 开机扫描：把上次监视的目录全查一遍。
+   * 有缺失就弹一个带「立即安装 / 稍后」的对话框，用户点安装才动手。
+   */
+  async function startupDependencyScan() {
+    const s = await readSettings()
+    const folders = Array.isArray(s.watchedFolders) ? s.watchedFolders : []
+    if (!folders.length) return
+
+    logger.info('deps', `开机扫描 ${folders.length} 个目录`)
+
+    const hits = []
+    for (const w of folders) {
+      try {
+        const r = await deps.scan({
+          folder: w.folder,
+          installRoot: w.installRoot || pickInstallRoot(),
+          pythonExe: w.pythonExe || null
+        })
+        if (r.missingPython && r.missingPython.length) {
+          hits.push({ folder: w.folder, pythonExe: w.pythonExe, installRoot: w.installRoot, result: r })
+        }
+      } catch (err) {
+        logger.warn('deps', `扫描 ${w.folder} 失败：${err.message}`)
+      }
+    }
+    if (!hits.length) return
+
+    // 恢复监视
+    for (const w of folders) {
+      if (watched.has(w.folder)) continue
+      try {
+        const rec = { pythonExe: w.pythonExe || '', installRoot: w.installRoot || pickInstallRoot(), lastKey: '', lastNotifyAt: 0 }
+        rec.stop = deps.watchFolder(w.folder, () => {})
+        watched.set(w.folder, rec)
+      } catch {
+        /* 目录可能已被删除 */
+      }
+    }
+
+    const total = hits.reduce((n, h) => n + h.result.missingPython.length, 0)
+    const names = hits.flatMap((h) => h.result.missingPython.map((m) => m.package)).slice(0, 5)
+    const detail = hits.map((h) => `· ${h.folder}\n  ${h.result.missingPython.map((m) => m.package).join('、')}`).join('\n')
+
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      title: '缺少依赖',
+      message: `检测到 ${total} 个依赖未安装`,
+      detail: `${detail}\n\n是否现在安装？点「立即安装」会打开主界面并在控制台里执行 pip。`,
+      buttons: ['立即安装', '稍后'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true
+    })
+
+    if (response !== 0) {
+      logger.info('deps', '用户选择稍后')
+      return
+    }
+
+    const first = hits[0]
+    const packages = [...new Set(hits.flatMap((h) => h.result.missingPython.map((m) => m.package)))]
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+      mainWindow.webContents.send('deps:autoinstall', {
+        folder: first.folder,
+        pythonExe: first.pythonExe,
+        installRoot: first.installRoot,
+        packages,
+        result: first.result
+      })
+    }
+  }
   // 开发/自测用：立刻发一条通知，检查系统是否放行
   ipcMain.handle('deps:testNotify', async (_event, payload = {}) => {
     const s = await readSettings()
@@ -1016,15 +1181,18 @@ app.whenReady().then(async () => {
     setTimeout(() => {
       const s0 = {}
       systemNotify({ title: '检测到 2 个依赖未安装', body: 'pygame、pillow　·　点击查看并安装' })
+      lastMissingPayload = {
+        title: '检测到 2 个依赖未安装',
+        body: 'pygame、pillow　·　点击查看并安装',
+        folder: 'D:\AutoED\film\_deptest',
+        count: 2,
+        packages: ['pygame', 'pillow'],
+        pythonExe: 'D:\AutoED\film\_deptest\venv\Scripts\python.exe',
+        installRoot: pickInstallRoot(),
+        at: Date.now()
+      }
       for (const w of BrowserWindow.getAllWindows()) {
-        if (!w.isDestroyed()) {
-          w.webContents.send('deps:missing', {
-            title: '检测到 2 个依赖未安装',
-            body: 'pygame、pillow　·　点击查看并安装',
-            folder: '',
-            count: 2
-          })
-        }
+        if (!w.isDestroyed()) w.webContents.send('deps:missing', lastMissingPayload)
       }
     }, 2500)
   }
@@ -1697,6 +1865,16 @@ app.whenReady().then(async () => {
   createWindow()
   if (!process.argv.some((a) => a.startsWith('--screenshot='))) createSplash()
   setupUpdater()
+
+  // 开机自启：保持注册表与实际设置一致，并做一次依赖扫描
+  const bootSettings = await readSettings().catch(() => ({}))
+  const autostartOn = bootSettings.autostart !== false
+  if (autostartOn) applyAutostart(true)
+  if (autostartOn || process.argv.includes('--startup')) {
+    setTimeout(() => {
+      startupDependencyScan().catch((err) => logger.warn('deps', `开机扫描失败：${err.message}`))
+    }, 3500)
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

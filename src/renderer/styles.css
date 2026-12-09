@@ -1686,3 +1686,15 @@ html.is-detached .panel {
   background: transparent; color: #8a8a8a; cursor: pointer; font-size: 14px; line-height: 1;
 }
 .tcard__close:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+
+.tcard__actions { display: flex; gap: 8px; margin-top: 10px; }
+.tcard__btn {
+  padding: 5px 14px; border-radius: 5px; font-size: 12px; cursor: pointer;
+  background: rgba(255, 255, 255, .07); color: #e6e6e6;
+  border: 1px solid rgba(255, 255, 255, .12);
+}
+.tcard__btn:hover { background: rgba(255, 255, 255, .13); }
+.tcard__btn--primary {
+  background: #2f6fd0; border-color: #2f6fd0; color: #fff; font-weight: 600;
+}
+.tcard__btn--primary:hover { background: #3b7ee0; }

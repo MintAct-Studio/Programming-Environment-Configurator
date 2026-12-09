@@ -1265,6 +1265,31 @@ async function init() {
       await loadDiagnostics()
     }
 
+    if (params.get('toastdemo') === '1') {
+      setTimeout(() => {
+        showMissingCard({
+          title: '检测到 2 个依赖未安装',
+          body: 'pygame、pillow　·　点击查看并安装',
+          folder: 'D:\AutoED\film\_deptest',
+          packages: ['pygame', 'pillow'],
+          pythonExe: '',
+          installRoot: ''
+        })
+      }, 1200)
+    }
+
+    // 主进程可能在界面就绪前就已经报过缺失，这里轮询补拉一次
+    ;(async () => {
+      for (let i = 0; i < 6; i += 1) {
+        const last = await window.autoed.depsLastMissing().catch(() => null)
+        if (last && last.count && Date.now() - (last.at || 0) < 180000) {
+          showMissingCard(last)
+          break
+        }
+        await new Promise((r) => setTimeout(r, 1500))
+      }
+    })()
+
     // 启动时主动拉一次任务表：主进程可能在界面就绪前就已经建过任务了
     refreshTasks()
       .then(() => {
@@ -2530,7 +2555,40 @@ if (window.autoed.onConsoleLines) {
 
 // ---------------- 右下角通知横幅 ----------------
 
-function showToastCard({ title, body, folder, count, onOpen }) {
+
+let lastMissingKey = ''
+let lastMissingAt = 0
+
+function showMissingCard(payload) {
+  if (!payload) return
+  // 同一条内容 30 秒内只弹一次（IPC 事件和启动补拉可能同时送到）
+  const key = `${payload.folder || ''}|${(payload.packages || []).join(',')}`
+  const now = Date.now()
+  if (key === lastMissingKey && now - lastMissingAt < 30000) return
+  lastMissingKey = key
+  lastMissingAt = now
+  showToastCard({
+    title: payload.title,
+    body: payload.body,
+    folder: payload.folder ? `${T('检查目录')}：${payload.folder}` : '',
+    count: payload.count,
+    onOpen: () => {
+      if (payload.folder) $('#depsFolder').value = payload.folder
+      openDeps()
+      if (payload.folder) scanDeps()
+    },
+    onInstall:
+      payload.packages && payload.packages.length
+        ? () =>
+            installViaConsole({
+              packages: payload.packages,
+              pythonExe: payload.pythonExe,
+              installRoot: payload.installRoot
+            })
+        : null
+  })
+}
+function showToastCard({ title, body, folder, count, onOpen, onInstall }) {
   const stack = $('#toastStack')
   if (!stack) return
 
@@ -2541,6 +2599,25 @@ function showToastCard({ title, body, folder, count, onOpen }) {
   bodyBox.append(el('div', 'tcard__title', title || ''))
   bodyBox.append(el('div', 'tcard__text', body || ''))
   if (folder) bodyBox.append(el('div', 'tcard__meta', folder))
+
+  // 「安装 / 稍后」按钮
+  if (typeof onInstall === 'function') {
+    const actions = el('div', 'tcard__actions')
+    const go = el('button', 'tcard__btn tcard__btn--primary', T('立即安装'))
+    go.addEventListener('click', (e) => {
+      e.stopPropagation()
+      onInstall()
+      dismiss()
+    })
+    const later = el('button', 'tcard__btn', T('稍后'))
+    later.addEventListener('click', (e) => {
+      e.stopPropagation()
+      dismiss()
+    })
+    actions.append(go, later)
+    bodyBox.append(actions)
+  }
+
   card.append(bodyBox)
 
   const close = el('button', 'tcard__close', '×')
@@ -2569,18 +2646,73 @@ function showToastCard({ title, body, folder, count, onOpen }) {
   timer = setTimeout(dismiss, 9000)
 }
 
+// 界面就绪前主进程可能已经报过缺失，这里补一次
+;(async () => {
+  const last = await window.autoed.depsLastMissing().catch(() => null)
+  if (last && Date.now() - (last.at || 0) < 120000) showMissingCard(last)
+})()
+
 if (window.autoed.onDepsMissing) {
   window.autoed.onDepsMissing((payload) => {
-    showToastCard({
-      title: payload.title,
-      body: payload.body,
-      folder: payload.folder ? `${T('检查目录')}：${payload.folder}` : '',
-      count: payload.count,
-      onOpen: () => {
-        if (payload.folder) $('#depsFolder').value = payload.folder
-        openDeps()
-        if (payload.folder) scanDeps()
-      }
+    showMissingCard(payload)
+  })
+}
+
+// ---------------- 通过控制台安装依赖 ----------------
+
+async function installViaConsole({ packages, pythonExe, installRoot }) {
+  if (!packages || !packages.length) return
+  closeDeps()
+  await openConsole()
+  termLine('note', `${T('开始安装')}：${packages.join(', ')}`)
+  const res = await window.autoed
+    .depsInstallConsole({
+      packages,
+      pythonExe,
+      installRoot: installRoot || $('#installRoot').value.trim()
+    })
+    .catch((e) => ({ ok: false, error: e.message }))
+  if (!res.ok) {
+    termLine('err', res.error || T('安装失败'))
+    return
+  }
+}
+
+// 开机扫描后用户点了「立即安装」
+if (window.autoed.onDepsAutoinstall) {
+  window.autoed.onDepsAutoinstall(async (payload) => {
+    if (!payload) return
+    if (payload.folder) $('#depsFolder').value = payload.folder
+    if (payload.result) depsResult = payload.result
+    $('#deps').hidden = true
+    await installViaConsole({
+      packages: payload.packages || [],
+      pythonExe: payload.pythonExe,
+      installRoot: payload.installRoot
     })
   })
 }
+
+// 装完之后刷新面板
+if (window.autoed.onDepsInstalled) {
+  window.autoed.onDepsInstalled(async () => {
+    if ($('#depsFolder').value.trim()) await scanDeps()
+  })
+}
+
+// 开机自启开关
+;(async () => {
+  const box = $('#depsAutostart')
+  if (!box) return
+  const st = await window.autoed.autostartGet().catch(() => ({ ok: false }))
+  box.checked = Boolean(st && st.enabled)
+  box.addEventListener('change', async (e) => {
+    const res = await window.autoed.autostartSet(e.target.checked).catch(() => ({ ok: false }))
+    if (!res.ok) {
+      toast(`${T('设置失败')}：${res.reason || ''}`)
+      e.target.checked = !e.target.checked
+      return
+    }
+    toast(e.target.checked ? T('已开启开机自动检测') : T('已关闭开机自动检测'))
+  })
+})()
