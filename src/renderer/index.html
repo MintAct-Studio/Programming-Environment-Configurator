@@ -110,6 +110,8 @@
     </section>
   </main>
 
+  <div id="toastStack" class="tstack"></div>
+
   <aside id="taskRail" class="rail" hidden>
     <div class="rail__head">
       <span>任务进度</span>
@@ -223,6 +225,11 @@
             <input type="checkbox" id="depsWatch" />
             监视该目录，保存文件后自动重扫
           </label>
+          <label class="deps__watch">
+            <input type="checkbox" id="depsNotify" checked />
+            缺失时弹 Windows 通知
+          </label>
+          <button id="depsTestNotify" class="ghost ghost--sm">试通知</button>
         </div>
 
         <div id="depsResult" class="deps__result"></div>

@@ -493,5 +493,7 @@
   "日志文件": "Fichier journal",
   "运行时长": "Duree de fonctionnement",
   "停止": "Arreter",
-  "清屏": "Effacer"
+  "清屏": "Effacer",
+  "检查目录": "Dossier",
+  "通知发送失败": "Echec de la notification"
 }

@@ -2310,22 +2310,59 @@ $('#depsWatch').addEventListener('change', async (e) => {
     toast(T('先扫描一次再开启监视'))
     return
   }
-  await window.autoed.depsWatch({ folder, enable: e.target.checked }).catch(() => {})
+  await window.autoed
+    .depsWatch({
+      folder,
+      enable: e.target.checked,
+      pythonExe: $('#depsPython').value,
+      installRoot: $('#installRoot').value.trim()
+    })
+    .catch(() => {})
 })
 
-// 保存文件后自动重扫
+// 监视目录有变化：主进程已经扫过并发过系统通知，这里只同步界面
 if (window.autoed.onDepsChanged) {
-  window.autoed.onDepsChanged(async (evt) => {
+  window.autoed.onDepsChanged((evt) => {
+    if (!evt || !evt.result) return
     if (!depsResult || evt.folder !== depsResult.folder) return
-    await scanDeps()
-    const n = (depsResult.missingPython || []).length
-    if (n > 0) {
-      toast(`${T('检测到')} ${n} ${T('个缺失依赖')}`)
-      $('#deps').hidden = false
+    depsResult = evt.result
+    if (!$('#deps').hidden) renderDepsResult()
+  })
+}
+
+// 用户点了系统通知的横幅：把面板打开到那个目录
+if (window.autoed.onDepsFocus) {
+  window.autoed.onDepsFocus(async (payload) => {
+    const folder = payload && payload.folder
+    $('#deps').hidden = false
+    if (folder) $('#depsFolder').value = folder
+    if (payload && payload.result) {
+      depsResult = payload.result
       renderDepsResult()
+    } else {
+      await loadPythons()
+      await scanDeps()
     }
   })
 }
+
+// 通知开关：跟随设置
+;(async () => {
+  const box = $('#depsNotify')
+  if (!box) return
+  const s = await window.autoed.getSettings().catch(() => ({}))
+  box.checked = s.notifyMissingDeps !== false
+  box.addEventListener('change', async (e) => {
+    await window.autoed.setSettings({ notifyMissingDeps: e.target.checked }).catch(() => {})
+  })
+})()
+
+$('#depsTestNotify').addEventListener('click', async () => {
+  const res = await window.autoed
+    .depsTestNotify({ count: 2, names: 'pygame、pillow', folder: $('#depsFolder').value.trim() })
+    .catch((e) => ({ ok: false, reason: e.message }))
+  if (!res.ok) toast(`${T('通知发送失败')}：${res.reason || ''}`)
+})
 
 // ---------------- 内置控制台 / 监控 ----------------
 
@@ -2488,5 +2525,62 @@ if (window.autoed.onConsoleLines) {
       termLine(entry.type, entry.text, entry.level)
       if (entry.type === 'note') setConRunning(false)
     }
+  })
+}
+
+// ---------------- 右下角通知横幅 ----------------
+
+function showToastCard({ title, body, folder, count, onOpen }) {
+  const stack = $('#toastStack')
+  if (!stack) return
+
+  const card = el('div', 'tcard')
+  card.append(el('div', 'tcard__icon', '!'))
+
+  const bodyBox = el('div', 'tcard__body')
+  bodyBox.append(el('div', 'tcard__title', title || ''))
+  bodyBox.append(el('div', 'tcard__text', body || ''))
+  if (folder) bodyBox.append(el('div', 'tcard__meta', folder))
+  card.append(bodyBox)
+
+  const close = el('button', 'tcard__close', '×')
+  close.addEventListener('click', (e) => {
+    e.stopPropagation()
+    dismiss()
+  })
+  card.append(close)
+
+  let timer = null
+  function dismiss() {
+    clearTimeout(timer)
+    card.classList.add('tcard--out')
+    setTimeout(() => card.remove(), 200)
+  }
+
+  card.addEventListener('click', () => {
+    if (typeof onOpen === 'function') onOpen()
+    else $('#depsBtn').click()
+    dismiss()
+  })
+
+  stack.append(card)
+  // 最多同时显示 3 条
+  while (stack.childElementCount > 3) stack.firstChild.remove()
+  timer = setTimeout(dismiss, 9000)
+}
+
+if (window.autoed.onDepsMissing) {
+  window.autoed.onDepsMissing((payload) => {
+    showToastCard({
+      title: payload.title,
+      body: payload.body,
+      folder: payload.folder ? `${T('检查目录')}：${payload.folder}` : '',
+      count: payload.count,
+      onOpen: () => {
+        if (payload.folder) $('#depsFolder').value = payload.folder
+        openDeps()
+        if (payload.folder) scanDeps()
+      }
+    })
   })
 }

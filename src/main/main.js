@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, session, Notification } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const path = require('node:path')
 const fs = require('node:fs/promises')
@@ -29,6 +29,9 @@ const deps = require('../core/deps')
 const { parse: parseLog } = require('../core/logparse')
 const { loadState } = require('../core/state')
 const { pickInstallRoot } = require('../core/drive')
+
+// Windows 上系统通知靠 AppUserModelId 归属到应用，必须在建窗口前设好
+app.setAppUserModelId('org.modelenv.app')
 const { verify: watermarkVerify } = require('../core/watermark')
 
 /**
@@ -326,6 +329,38 @@ function createPanelWindow(panel, pos) {
 /**
  * 水印校验失败时的锁定窗口：只有一个退出按钮，主界面完全不创建。
  */
+/**
+ * 发一条 Windows 系统通知（右下角横幅 + 通知中心）。
+ * 用户点横幅时把主窗口拉到前台，并打开对应的依赖面板。
+ */
+function systemNotify({ title, body, onClick }) {
+  try {
+    if (!Notification.isSupported()) {
+      logger.warn('notify', '系统不支持通知')
+      return { ok: false, reason: 'unsupported' }
+    }
+    const n = new Notification({
+      title,
+      body,
+      silent: false,
+      timeoutType: 'default'
+    })
+    n.on('click', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore()
+        mainWindow.show()
+        mainWindow.focus()
+      }
+      if (typeof onClick === 'function') onClick()
+    })
+    n.show()
+    logger.info('notify', `已发送系统通知：${title}`)
+    return { ok: true }
+  } catch (err) {
+    logger.warn('notify', `通知失败：${err.message}`)
+    return { ok: false, reason: err.message }
+  }
+}
 function createLockWindow(reason) {
   const win = new BrowserWindow({
     width: 700,
@@ -849,22 +884,107 @@ app.whenReady().then(async () => {
     }
   })
 
+  // 通知文案（跟随界面语言；没收录的语言用英文）
+  const NOTIFY_TEXT = {
+    zh: { title: (n) => `检测到 ${n} 个依赖未安装`, body: (l) => `${l}　·　点击查看并安装`, action: '去安装' },
+    en: { title: (n) => `${n} missing ${n === 1 ? 'dependency' : 'dependencies'}`, body: (l) => `${l} - click to install`, action: 'Install' },
+    ja: { title: (n) => `${n} 件の依存関係が未インストール`, body: (l) => `${l}　·　クリックして確認`, action: 'インストール' },
+    ko: { title: (n) => `${n}개의 의존성이 설치되지 않음`, body: (l) => `${l} · 클릭하여 확인`, action: '설치' },
+    ru: { title: (n) => `Не установлено зависимостей: ${n}`, body: (l) => `${l} — нажмите, чтобы установить`, action: 'Установить' },
+    fr: { title: (n) => `${n} dependances manquantes`, body: (l) => `${l} — cliquez pour installer`, action: 'Installer' }
+  }
+
   ipcMain.handle('deps:watch', async (_event, payload = {}) => {
     const folder = String(payload.folder || '').trim()
     if (!folder) return { ok: false, error: '缺少目录' }
     try {
       if (payload.enable === false) {
-        const stop = watched.get(folder)
-        if (stop) { stop(); watched.delete(folder) }
+        const rec = watched.get(folder)
+        if (rec) { rec.stop(); watched.delete(folder) }
         return { ok: true, watched: [...watched.keys()] }
       }
       if (!watched.has(folder)) {
-        const stop = deps.watchFolder(folder, (evt) => {
+        const rec = {
+          pythonExe: String(payload.pythonExe || ''),
+          installRoot: String(payload.installRoot || '') || pickInstallRoot(),
+          lastKey: '',
+          lastNotifyAt: 0,
+          stop: null
+        }
+        rec.stop = deps.watchFolder(folder, async (evt) => {
+          // 主进程自己扫一遍：界面没开也能发系统通知
+          let result = null
+          try {
+            result = await deps.scan({
+              folder: rec.installRoot ? folder : folder,
+              installRoot: rec.installRoot,
+              pythonExe: rec.pythonExe || null
+            })
+          } catch (err) {
+            logger.warn('deps', `监视扫描失败：${err.message}`)
+          }
+          if (!result) return
+
           for (const w of BrowserWindow.getAllWindows()) {
-            if (!w.isDestroyed()) w.webContents.send('deps:changed', evt)
+            if (!w.isDestroyed()) w.webContents.send('deps:changed', { ...evt, result })
+          }
+
+          const missing = result.missingPython || []
+          if (!missing.length) {
+            rec.lastKey = ''
+            return
+          }
+
+          // 同一批缺失只提醒一次；内容变了或者隔了 30 秒才再提醒
+          const key = missing.map((m) => m.package).sort().join('|')
+          const now = Date.now()
+          const changed = key !== rec.lastKey
+          const cooled = now - rec.lastNotifyAt > 30000
+          if (!changed && !cooled) return
+
+          const s = await readSettings()
+          if (s.notifyMissingDeps === false) return
+
+          rec.lastKey = key
+          rec.lastNotifyAt = now
+
+          const lang = NOTIFY_TEXT[s.locale] ? s.locale : 'en'
+          const t = NOTIFY_TEXT[lang]
+          const names = missing.slice(0, 3).map((m) => m.package).join('、') +
+            (missing.length > 3 ? ` 等 ${missing.length} 个` : '')
+
+          const titleText = t.title(missing.length)
+          const bodyText = t.body(names)
+
+          // 原生通知：安装版有快捷方式才能显示
+          systemNotify({
+            title: titleText,
+            body: bodyText,
+            onClick: () => {
+              for (const w of BrowserWindow.getAllWindows()) {
+                if (!w.isDestroyed()) w.webContents.send('deps:focus', { folder, result })
+              }
+            }
+          })
+
+          // 应用内横幅：开发运行、通知被系统关闭时也能看见
+          for (const w of BrowserWindow.getAllWindows()) {
+            if (!w.isDestroyed()) {
+              w.webContents.send('deps:missing', {
+                title: titleText,
+                body: bodyText,
+                folder,
+                count: missing.length
+              })
+            }
           }
         })
-        watched.set(folder, stop)
+        watched.set(folder, rec)
+      } else {
+        // 重新启用时更新解释器
+        const rec = watched.get(folder)
+        if (payload.pythonExe) rec.pythonExe = String(payload.pythonExe)
+        if (payload.installRoot) rec.installRoot = String(payload.installRoot)
       }
       return { ok: true, watched: [...watched.keys()] }
     } catch (err) {
@@ -872,7 +992,42 @@ app.whenReady().then(async () => {
     }
   })
 
+  // 开发/自测用：立刻发一条通知，检查系统是否放行
+  ipcMain.handle('deps:testNotify', async (_event, payload = {}) => {
+    const s = await readSettings()
+    const lang = NOTIFY_TEXT[s.locale] ? s.locale : 'en'
+    const t = NOTIFY_TEXT[lang]
+    const n = Number(payload.count) || 2
+    return systemNotify({
+      title: t.title(n),
+      body: t.body(String(payload.names || 'pygame、pillow')),
+      onClick: () => {
+        for (const w of BrowserWindow.getAllWindows()) {
+          if (!w.isDestroyed()) w.webContents.send('deps:focus', { folder: payload.folder || '' })
+        }
+      }
+    })
+  })
+
   ipcMain.handle('deps:watched', async () => ({ ok: true, list: [...watched.keys()] }))
+
+  // 开发用：--test-notify 启动后立刻发一条系统通知
+  if (process.argv.includes('--test-notify')) {
+    setTimeout(() => {
+      const s0 = {}
+      systemNotify({ title: '检测到 2 个依赖未安装', body: 'pygame、pillow　·　点击查看并安装' })
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (!w.isDestroyed()) {
+          w.webContents.send('deps:missing', {
+            title: '检测到 2 个依赖未安装',
+            body: 'pygame、pillow　·　点击查看并安装',
+            folder: '',
+            count: 2
+          })
+        }
+      }
+    }, 2500)
+  }
 
   // 开发用：--task-demo 造两条任务，用来检查边栏渲染
   if (process.argv.includes('--task-demo')) {

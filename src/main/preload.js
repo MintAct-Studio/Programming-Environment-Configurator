@@ -56,6 +56,17 @@ contextBridge.exposeInMainWorld('autoed', {
   depsPythons: () => ipcRenderer.invoke('deps:pythons'),
   depsPickFolder: () => ipcRenderer.invoke('deps:pickFolder'),
   depsPickPython: () => ipcRenderer.invoke('deps:pickPython'),
+  depsTestNotify: (payload) => ipcRenderer.invoke('deps:testNotify', payload),
+  onDepsMissing: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on('deps:missing', handler)
+    return () => ipcRenderer.removeListener('deps:missing', handler)
+  },
+  onDepsFocus: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on('deps:focus', handler)
+    return () => ipcRenderer.removeListener('deps:focus', handler)
+  },
   depsScan: (payload) => ipcRenderer.invoke('deps:scan', payload),
   depsInstall: (payload) => ipcRenderer.invoke('deps:install', payload),
   depsWatch: (payload) => ipcRenderer.invoke('deps:watch', payload),

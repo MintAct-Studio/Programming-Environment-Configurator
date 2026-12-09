@@ -493,5 +493,7 @@
   "日志文件": "Log file",
   "运行时长": "Uptime",
   "停止": "Stop",
-  "清屏": "Clear"
+  "清屏": "Clear",
+  "检查目录": "Folder",
+  "通知发送失败": "Notification failed"
 }
