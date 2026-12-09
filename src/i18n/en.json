@@ -488,5 +488,10 @@
   "扫描失败": "Scan failed",
   "先扫描一次再开启监视": "Scan once before enabling watch",
   "检测到": "Detected",
-  "个缺失依赖": "missing dependencies"
+  "个缺失依赖": "missing dependencies",
+  "控制台": "Console",
+  "日志文件": "Log file",
+  "运行时长": "Uptime",
+  "停止": "Stop",
+  "清屏": "Clear"
 }

@@ -41,6 +41,17 @@ contextBridge.exposeInMainWorld('autoed', {
   // 界面语言词典
   getI18n: () => ipcRenderer.invoke('i18n:get'),
 
+  // 内置命令行 / 监控
+  consoleList: () => ipcRenderer.invoke('console:list'),
+  consoleRun: (payload) => ipcRenderer.invoke('console:run', payload),
+  consoleKill: () => ipcRenderer.invoke('console:kill'),
+  consoleClear: () => ipcRenderer.invoke('console:clear'),
+  onConsoleLines: (callback) => {
+    const handler = (_event, batch) => callback(batch)
+    ipcRenderer.on('console:lines', handler)
+    return () => ipcRenderer.removeListener('console:lines', handler)
+  },
+  monitorSample: () => ipcRenderer.invoke('monitor:sample'),
   // 依赖体检
   depsPythons: () => ipcRenderer.invoke('deps:pythons'),
   depsPickFolder: () => ipcRenderer.invoke('deps:pickFolder'),

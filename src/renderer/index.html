@@ -27,6 +27,7 @@
       </select>
       <button id="updateBtn" class="update-btn" hidden>更新</button>
       <button id="notesBtn" class="ghost ghost--sm" hidden>注意事项</button>
+      <button id="consoleBtn" class="ghost ghost--sm">控制台</button>
       <button id="depsBtn" class="ghost ghost--sm">依赖</button>
       <button id="taskBtn" class="ghost ghost--sm">任务</button>
       <button id="modelBtn" class="ghost ghost--sm">模型库</button>
@@ -147,6 +148,55 @@
     </div>
   </div>
 
+  <div id="console" class="con" hidden>
+    <div class="con__card">
+      <div class="con__head">
+        <div class="con__title">
+          <span class="con__dot"></span>
+          控制台
+          <span class="con__sub" id="conSub"></span>
+        </div>
+        <div class="con__tools">
+          <button id="conStop" class="ghost ghost--sm" disabled>停止</button>
+          <button id="conClear" class="ghost ghost--sm">清屏</button>
+          <button id="conClose" class="ghost ghost--sm">关闭</button>
+        </div>
+      </div>
+
+      <div class="con__body">
+        <aside class="con__side">
+          <div class="mon" id="monCpu">
+            <div class="mon__head"><span>CPU</span><b>—</b></div>
+            <div class="mon__bar"><i></i></div>
+            <div class="mon__meta">—</div>
+          </div>
+          <div class="mon" id="monMem">
+            <div class="mon__head"><span>内存</span><b>—</b></div>
+            <div class="mon__bar"><i></i></div>
+            <div class="mon__meta">—</div>
+          </div>
+          <div class="mon" id="monGpu">
+            <div class="mon__head"><span>显卡</span><b>—</b></div>
+            <div class="mon__bar"><i></i></div>
+            <div class="mon__meta">—</div>
+          </div>
+          <div class="mon mon--disk" id="monDisk">
+            <div class="mon__head"><span>磁盘</span><b>—</b></div>
+            <div class="mon__meta">—</div>
+          </div>
+          <div class="con__info" id="conInfo"></div>
+        </aside>
+
+        <section class="con__term">
+          <div class="term" id="term"></div>
+          <div class="term__input">
+            <span class="term__prompt" id="termPrompt">&gt;</span>
+            <input id="termCmd" spellcheck="false" autocomplete="off" placeholder="输入命令，回车执行（↑↓ 翻历史，Ctrl+L 清屏）" />
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
   <div id="deps" class="deps" hidden>
     <div class="deps__card">
       <div class="deps__head">

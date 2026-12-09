@@ -108,6 +108,32 @@ PowerShell 5.1 会把无 BOM 的 UTF-8 当 ANSI 读，中文注释会让整个�
 
 ---
 
+
+### 踩坑：`ELECTRON_RUN_AS_NODE`
+
+如果环境里设了 `ELECTRON_RUN_AS_NODE=1`，`electron.exe` 会以纯 Node 模式启动，
+`require('electron').app` 是 undefined，程序一启动就崩：
+
+```
+TypeError: Cannot read properties of undefined (reading 'getVersion')
+```
+
+跑起来之前先清掉它：
+
+```powershell
+Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+```
+
+如果是在脚本里用 `Start-Process` 拉起，`Remove-Item` 有时不生效，改用：
+
+```powershell
+$psi = New-Object Diagnostics.ProcessStartInfo
+$psi.FileName = 'node_modules\electron\dist\electron.exe'
+$psi.Arguments = '.'
+$psi.UseShellExecute = $false
+[void]$psi.EnvironmentVariables.Remove('ELECTRON_RUN_AS_NODE')
+[Diagnostics.Process]::Start($psi)
+```
 ## 提交信息
 
 用 `type: 说明` 的格式，中文即可：

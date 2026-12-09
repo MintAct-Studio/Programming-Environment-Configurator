@@ -1274,6 +1274,14 @@ async function init() {
 
     if (params.get('software') === '1') openSoftware()
     if (params.get('models') === '1') openModels()
+    if (params.get('console') === '1') {
+      openConsole().then(async () => {
+        const cmd = params.get('concmd')
+        if (cmd) {
+          await window.autoed.consoleRun({ command: cmd, cwd: document.querySelector('#installRoot').value.trim() })
+        }
+      })
+    }
     if (params.get('deps') === '1') {
       openDeps()
       const df = params.get('depsfolder')
@@ -2315,6 +2323,170 @@ if (window.autoed.onDepsChanged) {
       toast(`${T('检测到')} ${n} ${T('个缺失依赖')}`)
       $('#deps').hidden = false
       renderDepsResult()
+    }
+  })
+}
+
+// ---------------- 内置控制台 / 监控 ----------------
+
+const CONSOLE_MAX_LINES = 800
+let conHistory = []
+let conHistoryIdx = -1
+let conRunning = false
+let monTimer = null
+
+function termLine(type, text, level) {
+  const box = $('#term')
+  const line = document.createElement('span')
+  let cls = 'term__line'
+  if (type === 'cmd') cls += ' term__line--cmd'
+  else if (type === 'err') cls += ' term__line--err'
+  else if (type === 'note') cls += level === 'ok' ? ' term__line--ok' : ' term__line--note'
+  else if (type === 'log') cls += ` term__line--log-${level || 'info'}`
+  line.className = cls
+  line.textContent = text
+  box.append(line)
+
+  while (box.childElementCount > CONSOLE_MAX_LINES) box.removeChild(box.firstChild)
+  box.scrollTop = box.scrollHeight
+}
+
+function setConRunning(on) {
+  conRunning = on
+  $('#conStop').disabled = !on
+  $('#termPrompt').textContent = on ? '…' : '>'
+}
+
+async function runCommand() {
+  const input = $('#termCmd')
+  const command = input.value.trim()
+  if (!command || conRunning) return
+  input.value = ''
+  conHistory.unshift(command)
+  conHistory = conHistory.slice(0, 50)
+  conHistoryIdx = -1
+
+  setConRunning(true)
+  const res = await window.autoed.consoleRun({ command, cwd: $('#installRoot').value.trim() }).catch((e) => ({ ok: false, error: e.message }))
+  if (!res.ok) {
+    termLine('err', res.error || '执行失败')
+    setConRunning(false)
+  }
+}
+
+function renderMonitor(s) {
+  const setBar = (id, percent, label, meta, warnAt = 75, hotAt = 90) => {
+    const box = $(id)
+    box.classList.toggle('mon--warn', percent >= warnAt && percent < hotAt)
+    box.classList.toggle('mon--hot', percent >= hotAt)
+    box.querySelector('b').textContent = label
+    box.querySelector('.mon__bar i').style.width = `${Math.min(100, percent)}%`
+    box.querySelector('.mon__meta').textContent = meta
+  }
+
+  setBar('#monCpu', s.cpu.percent, `${s.cpu.percent}%`, `${s.cpu.cores} 核 · ${s.cpu.model}`.slice(0, 40), 70, 90)
+  setBar('#monMem', s.mem.percent, `${s.mem.percent}%`, `${s.mem.usedGB} / ${s.mem.totalGB} GB`, 75, 92)
+
+  if (s.gpu) {
+    const pct = s.gpu.memTotalMB ? Math.round((s.gpu.memUsedMB / s.gpu.memTotalMB) * 100) : s.gpu.util
+    setBar(
+      '#monGpu',
+      pct,
+      `${s.gpu.util}%`,
+      `${s.gpu.name} · 显存 ${(s.gpu.memUsedMB / 1024).toFixed(1)}/${(s.gpu.memTotalMB / 1024).toFixed(1)} GB` +
+        (s.gpu.tempC ? ` · ${s.gpu.tempC}°C` : ''),
+      80,
+      95
+    )
+  } else {
+    const box = $('#monGpu')
+    box.querySelector('b').textContent = '—'
+    box.querySelector('.mon__bar i').style.width = '0%'
+    box.querySelector('.mon__meta').textContent = '未检测到 NVIDIA 显卡'
+  }
+
+  const disk = $('#monDisk')
+  disk.querySelector('b').textContent = s.disks.length ? `${s.disks[0].freeGB} GB` : '—'
+  disk.querySelector('.mon__meta').textContent = s.disks.map((d) => `${d.drive}: 剩 ${d.freeGB} GB / ${d.totalGB} GB`).join('　')
+
+  $('#conInfo').innerHTML =
+    `<b>${T('安装目录')}</b> ${s.installRoot || '—'}<br>` +
+    `<b>${T('日志文件')}</b> ${s.logFile || '—'}<br>` +
+    `<b>${T('运行时长')}</b> ${s.uptimeHours} h`
+}
+
+async function tickMonitor() {
+  if ($('#console').hidden) return
+  const s = await window.autoed.monitorSample().catch(() => null)
+  if (s && s.ok) renderMonitor(s)
+}
+
+async function openConsole() {
+  $('#console').hidden = false
+  const lines = await window.autoed.consoleList().catch(() => [])
+  const term = $('#term')
+  term.innerHTML = ''
+  for (const l of lines.slice(-300)) termLine(l.type, l.text, l.level)
+  term.scrollTop = term.scrollHeight
+
+  await tickMonitor()
+  if (monTimer) clearInterval(monTimer)
+  monTimer = setInterval(tickMonitor, 1500)
+  $('#termCmd').focus()
+}
+
+function closeConsole() {
+  $('#console').hidden = true
+  if (monTimer) {
+    clearInterval(monTimer)
+    monTimer = null
+  }
+}
+
+$('#consoleBtn').addEventListener('click', openConsole)
+$('#conClose').addEventListener('click', closeConsole)
+$('#console').addEventListener('click', (e) => {
+  if (e.target.id === 'console') closeConsole()
+})
+$('#conClear').addEventListener('click', async () => {
+  await window.autoed.consoleClear().catch(() => {})
+  $('#term').innerHTML = ''
+})
+$('#conStop').addEventListener('click', async () => {
+  await window.autoed.consoleKill().catch(() => {})
+})
+
+$('#termCmd').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    runCommand()
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    if (conHistory.length && conHistoryIdx < conHistory.length - 1) {
+      conHistoryIdx += 1
+      $('#termCmd').value = conHistory[conHistoryIdx]
+    }
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    if (conHistoryIdx > 0) {
+      conHistoryIdx -= 1
+      $('#termCmd').value = conHistory[conHistoryIdx]
+    } else {
+      conHistoryIdx = -1
+      $('#termCmd').value = ''
+    }
+  } else if (e.key === 'l' && e.ctrlKey) {
+    e.preventDefault()
+    $('#conClear').click()
+  }
+})
+
+if (window.autoed.onConsoleLines) {
+  window.autoed.onConsoleLines((batch) => {
+    if ($('#console').hidden || !Array.isArray(batch)) return
+    for (const entry of batch) {
+      termLine(entry.type, entry.text, entry.level)
+      if (entry.type === 'note') setConRunning(false)
     }
   })
 }

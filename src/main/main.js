@@ -23,6 +23,8 @@ const http = require('../core/http')
 const logger = require('../core/logger')
 const lockfile = require('../core/lockfile')
 const tasks = require('../core/tasks')
+const consoleCore = require('../core/console')
+const monitor = require('../core/monitor')
 const deps = require('../core/deps')
 const { parse: parseLog } = require('../core/logparse')
 const { loadState } = require('../core/state')
@@ -415,6 +417,9 @@ function createWindow() {
   if (process.argv.includes('--show-software')) query.software = '1'
   if (process.argv.includes('--show-models')) query.models = '1'
   if (process.argv.includes('--show-deps')) query.deps = '1'
+  if (process.argv.includes('--show-console')) query.console = '1'
+  const conCmdArg = process.argv.find((a) => a.startsWith('--console-cmd='))
+  if (conCmdArg) query.concmd = conCmdArg.slice('--console-cmd='.length)
   const depsFolderArg = process.argv.find((a) => a.startsWith('--deps-folder='))
   if (depsFolderArg) query.depsfolder = depsFolderArg.slice('--deps-folder='.length)
   if (process.argv.includes('--show-advanced')) query.advanced = '1'
@@ -741,6 +746,37 @@ app.whenReady().then(async () => {
       return { ok: false, error: err.message || '安装失败' }
     } finally {
       installRunning = false
+    }
+  })
+
+  // ---- 内置命令行 / 监控 ----
+  ipcMain.handle('console:list', async () => consoleCore.list())
+  ipcMain.handle('console:run', async (_event, payload = {}) => {
+    try {
+      const root = String(payload.cwd || '').trim() || pickInstallRoot()
+      const res = consoleCore.run({ command: String(payload.command || ''), cwd: root })
+      logger.info('console', `执行命令：${res.command}（cwd=${res.cwd}）`)
+      return res
+    } catch (err) {
+      return { ok: false, error: err.message }
+    }
+  })
+  ipcMain.handle('console:kill', async () => consoleCore.kill())
+  ipcMain.handle('console:clear', async () => consoleCore.clear())
+
+  ipcMain.handle('monitor:sample', async () => {
+    const s = await readSettings()
+    const root = s.lastInstallRoot || pickInstallRoot()
+    try {
+      return { ok: true, ...(await monitor.sample(root)), installRoot: root, logFile: logger.file() }
+    } catch (err) {
+      return { ok: false, error: err.message }
+    }
+  })
+
+  consoleCore.onBatch((batch) => {
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (!w.isDestroyed()) w.webContents.send('console:lines', batch)
     }
   })
 
