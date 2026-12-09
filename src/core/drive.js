@@ -13,7 +13,9 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 
-const FOLDER = 'AutoED-env'
+const FOLDER = 'ModelEnv'
+/** 更名前的目录名：老用户的环境在这里，仍然要能识别出来 */
+const LEGACY_FOLDER = 'AutoED-env'
 /** 低于这个剩余空间就不往那块盘放了（GB） */
 const MIN_FREE_GB = 8
 
@@ -56,11 +58,15 @@ function listDrives() {
     if (!driveExists(letter)) continue
     const freeGB = freeGBOf(letter)
     if (freeGB === null || freeGB < MIN_FREE_GB) continue
+    const hasNew = pathExists(path.join(`${letter}:\\`, FOLDER))
+    const hasOld = pathExists(path.join(`${letter}:\\`, LEGACY_FOLDER))
     out.push({
       letter,
       path: `${letter}:\\`,
       freeGB: Math.round(freeGB * 10) / 10,
-      hasEnv: pathExists(path.join(`${letter}:\\`, FOLDER))
+      hasEnv: hasNew || hasOld,
+      // 老用户的环境还在旧目录里，复用时沿用旧路径，不要搬家
+      envFolder: hasOld ? LEGACY_FOLDER : FOLDER
     })
   }
   return out.sort((a, b) => b.freeGB - a.freeGB)
@@ -82,10 +88,10 @@ function pickInstallRoot(opts = {}) {
 
   const drives = listDrives()
 
-  // 1. 已经有现成环境的盘优先
+  // 1. 已经有现成环境的盘优先（旧目录名也算）
   const existing = drives.filter((d) => d.hasEnv)
   if (existing.length) {
-    cached = path.join(`${existing[0].letter}:\\`, FOLDER)
+    cached = path.join(`${existing[0].letter}:\\`, existing[0].envFolder || FOLDER)
     return cached
   }
 

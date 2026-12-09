@@ -1,6 +1,6 @@
 {
-  "name": "autoed",
-  "version": "0.10.0",
+  "name": "modelenv",
+  "version": "0.11.0",
   "private": true,
   "description": "模型环境控制器 —— 检测本机硬件，配置编程环境，并按类别管理本地 AI 模型",
   "main": "src/main/main.js",
@@ -19,7 +19,8 @@
     "verify:sources": "node tools/verify-sources.js",
     "checksums:refresh": "node tools/refresh-checksums.js",
     "i18n:check": "node tools/check-i18n.js",
-    "i18n:extract": "python tools/extract-i18n.py"
+    "i18n:extract": "python tools/extract-i18n.py",
+    "watermark:make": "node tools/make-watermark.js"
   },
   "license": "MIT",
   "author": "MintAct Studio <1620684339@qq.com>",
@@ -39,8 +40,8 @@
     "electron-updater": "^6.8.11"
   },
   "build": {
-    "appId": "org.autoed.app",
-    "productName": "AutoED",
+    "appId": "org.modelenv.app",
+    "productName": "ModelEnv",
     "asar": true,
     "compression": "normal",
     "directories": {
@@ -69,7 +70,7 @@
         }
       ],
       "icon": "assets/icon.ico",
-      "artifactName": "AutoED-${version}-${arch}.${ext}",
+      "artifactName": "ModelEnv-${version}-${arch}.${ext}",
       "signtoolOptions": {
         "signingHashAlgorithms": [
           "sha256"
@@ -81,7 +82,9 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false,
-      "artifactName": "AutoED-Setup-${version}.${ext}"
+      "artifactName": "AutoED-Setup-${version}.${ext}",
+      "shortcutName": "模型环境控制器",
+      "uninstallDisplayName": "模型环境控制器"
     },
     "publish": [
       {

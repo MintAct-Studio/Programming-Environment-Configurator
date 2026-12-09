@@ -22,9 +22,12 @@ const {
 const http = require('../core/http')
 const logger = require('../core/logger')
 const lockfile = require('../core/lockfile')
+const tasks = require('../core/tasks')
+const deps = require('../core/deps')
 const { parse: parseLog } = require('../core/logparse')
 const { loadState } = require('../core/state')
 const { pickInstallRoot } = require('../core/drive')
+const { verify: watermarkVerify } = require('../core/watermark')
 
 /**
  * 显示名。exe 名、appId、%APPDATA%\autoed、默认环境目录都保持 AutoED 不变——
@@ -178,6 +181,32 @@ function setupUpdater() {
 /* ---------- 本地设置（记录"注意事项是否已读"这类状态） ---------- */
 
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json')
+
+/**
+ * 从旧版 AutoED 迁移设置。
+ * 0.11.0 起 productName 改为 ModelEnv，userData 目录随之从 %APPDATA%\autoed
+ * 变成 %APPDATA%\modelenv。新目录里没有设置时，把旧的一份搬过来，
+ * 这样安装目录、语言、教程状态都不会丢。
+ */
+async function migrateLegacySettings() {
+  try {
+    const next = settingsPath()
+    const exists = await fs.stat(next).then(() => true).catch(() => false)
+    if (exists) return
+
+    const legacyDir = path.join(path.dirname(app.getPath('userData')), 'autoed')
+    const legacy = path.join(legacyDir, 'settings.json')
+    const raw = await fs.readFile(legacy, 'utf8').catch(() => null)
+    if (!raw) return
+
+    await fs.mkdir(path.dirname(next), { recursive: true })
+    await fs.writeFile(next, raw, 'utf8')
+    logger.info('migrate', `设置已从 ${legacy} 迁移到 ${next}`)
+  } catch (err) {
+    logger.warn('migrate', `设置迁移失败：${err.message}`)
+  }
+}
+
 async function readSettings() {
   try {
     const raw = await fs.readFile(settingsPath(), 'utf8')
@@ -292,6 +321,42 @@ function createPanelWindow(panel, pos) {
   return win
 }
 
+/**
+ * 水印校验失败时的锁定窗口：只有一个退出按钮，主界面完全不创建。
+ */
+function createLockWindow(reason) {
+  const win = new BrowserWindow({
+    width: 700,
+    height: 500,
+    frame: false,
+    resizable: false,
+    center: true,
+    backgroundColor: '#0b0f17',
+    title: '模型环境控制器',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+  })
+  win.setMenuBarVisibility(false)
+  win.loadFile(path.join(__dirname, '../renderer/locked.html'), { query: { reason: String(reason || '未知原因') } })
+  win.on('closed', () => app.quit())
+
+  // 开发用：--screenshot=<路径> 时把锁定窗口截下来再退出
+  const shotArg = process.argv.find((a) => a.startsWith('--screenshot='))
+  if (shotArg) {
+    const target = shotArg.slice('--screenshot='.length)
+    win.webContents.once('did-finish-load', async () => {
+      await new Promise((r) => setTimeout(r, 1200))
+      try {
+        const image = await win.webContents.capturePage()
+        await fs.writeFile(target, image.toPNG())
+        console.log(`lock screenshot saved: ${target}`)
+      } catch (err) {
+        console.error('lock screenshot failed', err)
+      }
+      app.quit()
+    })
+  }
+}
+
 function createWindow() {
   const shotMode = process.argv.some((a) => a.startsWith('--screenshot='))
 
@@ -349,6 +414,9 @@ function createWindow() {
   if (process.argv.includes('--show-diag')) query.diag = '1'
   if (process.argv.includes('--show-software')) query.software = '1'
   if (process.argv.includes('--show-models')) query.models = '1'
+  if (process.argv.includes('--show-deps')) query.deps = '1'
+  const depsFolderArg = process.argv.find((a) => a.startsWith('--deps-folder='))
+  if (depsFolderArg) query.depsfolder = depsFolderArg.slice('--deps-folder='.length)
   if (process.argv.includes('--show-advanced')) query.advanced = '1'
   const lockArg = process.argv.find((a) => a.startsWith('--demo-lock='))
   if (lockArg) query.lock = lockArg.slice('--demo-lock='.length)
@@ -462,12 +530,15 @@ function createWindow() {
   })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   ipcMain.on('ui:ready', () => markUiReady())
+
+  // 更名后 userData 目录变了，先把旧版设置搬过来
+  await migrateLegacySettings()
 
   // 日志与代理：尽早初始化，这样后面的任何失败都有记录
   logger.init(path.join(pickInstallRoot(), '.autoed', 'logs'))
-  logger.info('app', `AutoED ${app.getVersion()} 启动（${process.platform} ${process.arch}）`)
+  logger.info('app', `ModelEnv ${app.getVersion()} 启动（${process.platform} ${process.arch}）`)
   readSettings()
     .then(async (s) => {
       // 用户可能把环境装到了别的盘，日志跟着走
@@ -673,6 +744,111 @@ app.whenReady().then(() => {
     }
   })
 
+  // ---- 依赖体检 ----
+  const watched = new Map() // folder -> stop fn
+
+  ipcMain.handle('deps:pythons', async () => {
+    const root = String((await readSettings()).lastInstallRoot || '').trim() || pickInstallRoot()
+    try {
+      return { ok: true, list: await deps.listPythons(root) }
+    } catch (err) {
+      return { ok: false, error: err.message }
+    }
+  })
+
+  ipcMain.handle('deps:pickFolder', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: '选择项目目录',
+      properties: ['openDirectory']
+    })
+    if (canceled || !filePaths.length) return { ok: false, canceled: true }
+    return { ok: true, folder: filePaths[0] }
+  })
+
+  ipcMain.handle('deps:scan', async (_event, payload = {}) => {
+    const installRoot = String(payload.installRoot || '').trim() || pickInstallRoot()
+    try {
+      const result = await deps.scan({
+        folder: String(payload.folder || ''),
+        installRoot,
+        pythonExe: payload.pythonExe || null
+      })
+      return { ok: true, result }
+    } catch (err) {
+      return { ok: false, error: err.message }
+    }
+  })
+
+  ipcMain.handle('deps:install', async (_event, payload = {}) => {
+    if (installRunning) return { ok: false, error: '已有任务在进行' }
+    const packages = Array.isArray(payload.packages) ? payload.packages.filter(Boolean) : []
+    if (!packages.length) return { ok: false, error: '没有要安装的包' }
+
+    installRunning = true
+    const taskId = tasks.create({ kind: 'deps', title: `安装依赖（${packages.length}）` })
+    try {
+      const res = await deps.installPackages({
+        pythonExe: String(payload.pythonExe || ''),
+        packages,
+        onProgress: (p) => tasks.update(taskId, { percent: p.percent, message: p.message })
+      })
+      tasks.finish(taskId, 'done', '依赖安装完成')
+      return { ok: true, ...res }
+    } catch (err) {
+      tasks.finish(taskId, 'failed', err.message)
+      return { ok: false, error: err.message }
+    } finally {
+      installRunning = false
+      tasks.prune()
+    }
+  })
+
+  ipcMain.handle('deps:watch', async (_event, payload = {}) => {
+    const folder = String(payload.folder || '').trim()
+    if (!folder) return { ok: false, error: '缺少目录' }
+    try {
+      if (payload.enable === false) {
+        const stop = watched.get(folder)
+        if (stop) { stop(); watched.delete(folder) }
+        return { ok: true, watched: [...watched.keys()] }
+      }
+      if (!watched.has(folder)) {
+        const stop = deps.watchFolder(folder, (evt) => {
+          for (const w of BrowserWindow.getAllWindows()) {
+            if (!w.isDestroyed()) w.webContents.send('deps:changed', evt)
+          }
+        })
+        watched.set(folder, stop)
+      }
+      return { ok: true, watched: [...watched.keys()] }
+    } catch (err) {
+      return { ok: false, error: err.message }
+    }
+  })
+
+  ipcMain.handle('deps:watched', async () => ({ ok: true, list: [...watched.keys()] }))
+
+  // 开发用：--task-demo 造两条任务，用来检查边栏渲染
+  if (process.argv.includes('--task-demo')) {
+    const a = tasks.create({ kind: 'install', title: '安装 3 个组件' })
+    tasks.update(a, { percent: 46, message: '下载 uv 0.13.7（46%）' })
+    const b = tasks.create({ kind: 'model', title: '下载模型 YOLOv8n' })
+    tasks.update(b, { percent: 100, message: '模型就绪' })
+    tasks.finish(b, 'done', '模型就绪')
+  }
+
+  // ---- 任务表（右侧边栏读这个）----
+  ipcMain.handle('tasks:list', async () => tasks.list())
+  ipcMain.handle('tasks:clear', async () => {
+    tasks.clearFinished()
+    return tasks.list()
+  })
+  tasks.onChange((list) => {
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (!w.isDestroyed()) w.webContents.send('tasks:update', list)
+    }
+  })
+
   // ---- 模型库 ----
   ipcMain.handle('models:catalog', async (_event, payload = {}) => {
     const installRoot = String(payload.installRoot || '').trim() || pickInstallRoot()
@@ -689,6 +865,7 @@ app.whenReady().then(() => {
     if (installRunning) return { ok: false, error: '已有下载任务在进行' }
 
     installRunning = true
+    const taskId = tasks.create({ kind: 'model', title: `下载模型 ${id}` })
     try {
       let lastPct = -1
       const rec = await modelsInstall({
@@ -698,17 +875,21 @@ app.whenReady().then(() => {
           const pct = Math.round(Number(p.percent) || 0)
           if (pct === lastPct) return
           lastPct = pct
+          tasks.update(taskId, { percent: pct, message: p.message || '' })
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('models:progress', { id, ...p })
           }
         }
       })
+      tasks.finish(taskId, 'done', '模型就绪')
       return { ok: true, record: rec }
     } catch (err) {
       logger.error('models', `下载 ${id} 失败：${err.message}`)
+      tasks.finish(taskId, 'failed', err.message)
       return { ok: false, error: err.message || '下载失败' }
     } finally {
       installRunning = false
+      tasks.prune()
     }
   })
 
@@ -1204,6 +1385,13 @@ app.whenReady().then(() => {
 
     installRunning = true
     logger.info('install', `开始安装 ${payload.plan.components.length} 个组件 → ${installRoot}`)
+    // 登记到任务表，右侧边栏能看到
+    const taskId = tasks.create({
+      kind: 'install',
+      title: `安装 ${payload.plan.components.length} 个组件`,
+      total: payload.plan.components.length
+    })
+    const doneIds = new Set()
     // 记住安装根目录，导出日志/环境锁时要用
     writeSettings({ ...(await readSettings()), lastInstallRoot: installRoot }).catch(() => {})
     try {
@@ -1215,16 +1403,28 @@ app.whenReady().then(() => {
           if (event.phase === 'download' || event.phase === 'error') {
             logger.info('install', `${event.id || ''} ${event.phase} ${event.percent ?? ''} ${event.message || ''}`.trim())
           }
+          // 汇总进度：已完成组件数 + 当前组件百分比
+          const total = payload.plan.components.length
+          if (event.phase === 'done' && event.id) doneIds.add(event.id)
+          const pct = Math.min(100, Math.round(((doneIds.size + (Number(event.percent) || 0) / 100) / total) * 100))
+          tasks.update(taskId, {
+            percent: pct,
+            message: event.message || (event.id ? `${event.id}` : '')
+          })
           mainWindow?.webContents.send('install:progress', event)
         }
       })
       logger.info('install', `安装结束：成功 ${result?.results?.length ?? 0} 个`)
+      const failed = (result?.results || []).some((r) => r && r.ok === false)
+      tasks.finish(taskId, failed ? 'failed' : 'done', failed ? '部分组件失败' : '安装完成')
       return result
     } catch (err) {
       logger.error('install', err.message)
+      tasks.finish(taskId, 'failed', err.message)
       return { ok: false, error: err.message }
     } finally {
       installRunning = false
+      tasks.prune()
     }
   })
 
@@ -1282,6 +1482,15 @@ app.whenReady().then(() => {
     }, 3200)
     return
   }
+
+  // 完整性校验：水印文件缺失或被改过，直接锁死，不建主窗口
+  const wm = watermarkVerify()
+  if (!wm.ok) {
+    logger.error('watermark', `校验失败：${wm.reason}（${wm.path}）`)
+    createLockWindow(wm.reason)
+    return
+  }
+  logger.info('watermark', `水印校验通过（id=${wm.payload && wm.payload.id}）`)
 
   // 先建主窗口（隐藏），再建启动画面——启动画面要按主窗口的尺寸和位置铺上去
   createWindow()

@@ -41,6 +41,27 @@ contextBridge.exposeInMainWorld('autoed', {
   // 界面语言词典
   getI18n: () => ipcRenderer.invoke('i18n:get'),
 
+  // 依赖体检
+  depsPythons: () => ipcRenderer.invoke('deps:pythons'),
+  depsPickFolder: () => ipcRenderer.invoke('deps:pickFolder'),
+  depsScan: (payload) => ipcRenderer.invoke('deps:scan', payload),
+  depsInstall: (payload) => ipcRenderer.invoke('deps:install', payload),
+  depsWatch: (payload) => ipcRenderer.invoke('deps:watch', payload),
+  depsWatched: () => ipcRenderer.invoke('deps:watched'),
+  onDepsChanged: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on('deps:changed', handler)
+    return () => ipcRenderer.removeListener('deps:changed', handler)
+  },
+
+  // 任务表
+  tasksList: () => ipcRenderer.invoke('tasks:list'),
+  tasksClear: () => ipcRenderer.invoke('tasks:clear'),
+  onTasksUpdate: (callback) => {
+    const handler = (_event, list) => callback(list)
+    ipcRenderer.on('tasks:update', handler)
+    return () => ipcRenderer.removeListener('tasks:update', handler)
+  },
   // 模型库
   modelsCatalog: (installRoot) => ipcRenderer.invoke('models:catalog', { installRoot }),
   modelsInstall: (payload) => ipcRenderer.invoke('models:install', payload),

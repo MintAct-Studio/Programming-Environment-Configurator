@@ -11,7 +11,9 @@ const path = require('node:path')
 
 const { pickInstallRoot } = require('./drive')
 
-const LOCK_NAME = 'autoed.lock.json'
+const LOCK_NAME = 'modelenv.lock.json'
+/** 更名前的文件名：老用户的锁文件仍然要能读 */
+const LEGACY_LOCK_NAME = 'autoed.lock.json'
 const LOCK_VERSION = 1
 
 function lockPath(installRoot) {
@@ -29,7 +31,7 @@ function lockPath(installRoot) {
 function buildLock({ components = [], hardware = null, appVersion = '', installRoot = '' }) {
   return {
     lockVersion: LOCK_VERSION,
-    tool: 'AutoED',
+    tool: 'ModelEnv',
     toolVersion: appVersion,
     createdAt: new Date().toISOString(),
     installRoot,

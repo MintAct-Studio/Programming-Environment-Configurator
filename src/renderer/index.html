@@ -27,6 +27,8 @@
       </select>
       <button id="updateBtn" class="update-btn" hidden>更新</button>
       <button id="notesBtn" class="ghost ghost--sm" hidden>注意事项</button>
+      <button id="depsBtn" class="ghost ghost--sm">依赖</button>
+      <button id="taskBtn" class="ghost ghost--sm">任务</button>
       <button id="modelBtn" class="ghost ghost--sm">模型库</button>
       <button id="softBtn" class="ghost ghost--sm">软件库</button>
       <button id="advBtn" class="ghost ghost--sm">高级</button>
@@ -107,6 +109,16 @@
     </section>
   </main>
 
+  <aside id="taskRail" class="rail" hidden>
+    <div class="rail__head">
+      <span>任务进度</span>
+      <div class="rail__tools">
+        <button id="railClear" class="ghost ghost--sm">清空</button>
+        <button id="railClose" class="ghost ghost--sm">收起</button>
+      </div>
+    </div>
+    <div class="rail__list" id="railList"></div>
+  </aside>
   <footer class="statusbar">
     <label class="field">
       <span>安装到</span>
@@ -135,6 +147,37 @@
     </div>
   </div>
 
+  <div id="deps" class="deps" hidden>
+    <div class="deps__card">
+      <div class="deps__head">
+        <div>
+          <div class="deps__badge">依赖体检</div>
+          <h2>找出源码里缺的包</h2>
+          <p>扫一遍项目里的 .py / .c，比对本机已装的东西。缺什么列什么，可以一键装进你选的 Python 环境。</p>
+        </div>
+        <button id="depsClose" class="ghost ghost--sm">关闭</button>
+      </div>
+
+      <div class="deps__body">
+        <div class="deps__row">
+          <input id="depsFolder" class="deps__input" placeholder="项目目录，例如 D:\\work\\my-game" spellcheck="false" />
+          <button id="depsPick" class="ghost">选择目录</button>
+          <button id="depsScanBtn" class="primary">扫描</button>
+        </div>
+
+        <div class="deps__row deps__row--sub">
+          <label class="deps__label">检查用的环境</label>
+          <select id="depsPython" class="deps__select"></select>
+          <label class="deps__watch">
+            <input type="checkbox" id="depsWatch" />
+            监视该目录，保存文件后自动重扫
+          </label>
+        </div>
+
+        <div id="depsResult" class="deps__result"></div>
+      </div>
+    </div>
+  </div>
   <div id="models" class="models" hidden>
     <div class="models__card">
       <div class="models__head">

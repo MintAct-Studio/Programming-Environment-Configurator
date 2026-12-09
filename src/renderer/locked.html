@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>模型环境控制器 · 校验失败</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    html, body { height: 100%; margin: 0; background: #0b0f17; }
+    body {
+      display: grid; place-items: center;
+      font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+      color: #e8eefc; -webkit-app-region: drag;
+    }
+    .lock { width: 620px; text-align: center; }
+    .lock__icon {
+      width: 74px; height: 74px; margin: 0 auto 22px;
+      border-radius: 20px; display: grid; place-items: center;
+      font-size: 34px; background: rgba(255, 72, 72, .12);
+      border: 1px solid rgba(255, 72, 72, .35); color: #ff6b6b;
+    }
+    .lock h1 { font-size: 22px; margin: 0 0 10px; font-weight: 700; }
+    .lock h2 { font-size: 14px; margin: 0 0 22px; font-weight: 400; color: #8fa0bb; }
+    .lock__reason {
+      font-size: 13px; line-height: 1.9; color: #ffb4b4;
+      background: rgba(255, 72, 72, .07); border: 1px solid rgba(255, 72, 72, .22);
+      border-radius: 10px; padding: 14px 18px; margin-bottom: 20px;
+      -webkit-app-region: no-drag; word-break: break-all;
+    }
+    .lock__hint {
+      font-size: 12px; line-height: 1.8; color: #6b7a92; margin-bottom: 26px;
+    }
+    .lock__btn {
+      -webkit-app-region: no-drag;
+      padding: 10px 26px; border-radius: 9px; border: 1px solid #2a3547;
+      background: #161c27; color: #cfd9ea; font-size: 13px; cursor: pointer;
+    }
+    .lock__btn:hover { border-color: #3a4763; color: #fff; }
+    code { font-family: Consolas, monospace; color: #9fb3d1; }
+  </style>
+</head>
+<body>
+  <div class="lock">
+    <div class="lock__icon">⛔</div>
+    <h1>程序完整性校验未通过</h1>
+    <h2>Integrity check failed — ModelEnv cannot start</h2>
+
+    <div class="lock__reason" id="reason"></div>
+
+    <div class="lock__hint">
+      水印文件 <code>assets/watermark.dat</code> 缺失或被修改，程序已锁定。<br />
+      如果你确认是自己改动的，请用 <code>node tools/make-watermark.js</code> 重新生成；<br />
+      其它情况请重新安装正版。
+    </div>
+
+    <button class="lock__btn" id="quit">退出</button>
+  </div>
+
+  <script>
+    const q = new URLSearchParams(location.search)
+    document.getElementById('reason').textContent = q.get('reason') || '未知原因'
+    document.getElementById('quit').addEventListener('click', () => window.close())
+  </script>
+</body>
+</html>

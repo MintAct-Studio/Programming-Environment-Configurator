@@ -1265,8 +1265,27 @@ async function init() {
       await loadDiagnostics()
     }
 
+    // 启动时主动拉一次任务表：主进程可能在界面就绪前就已经建过任务了
+    refreshTasks()
+      .then(() => {
+        if (railTasks.some((t) => t.status === 'running')) $('#taskRail').hidden = false
+      })
+      .catch(() => {})
+
     if (params.get('software') === '1') openSoftware()
     if (params.get('models') === '1') openModels()
+    if (params.get('deps') === '1') {
+      openDeps()
+      const df = params.get('depsfolder')
+      if (df) {
+        const tryScan = async () => {
+          await loadPythons()
+          document.querySelector('#depsFolder').value = df
+          await scanDeps()
+        }
+        tryScan()
+      }
+    }
     if (params.get('advanced') === '1') openAdvanced()
 
     const lockPath = params.get('lock')
@@ -2067,3 +2086,235 @@ document.addEventListener('keydown', (e) => {
 })
 
 init()
+
+// ---------------- 右侧任务边栏 ----------------
+
+let railTasks = []
+
+function taskStateLabel(status) {
+  if (status === 'running') return T('进行中')
+  if (status === 'done') return T('完成')
+  if (status === 'failed') return T('失败')
+  return status
+}
+
+function renderRail() {
+  const list = $('#railList')
+  if (!list) return
+  list.innerHTML = ''
+  if (!railTasks.length) {
+    list.append(el('div', 'rail-item__msg', T('还没有任务')))
+    return
+  }
+  for (const t of railTasks) {
+    const box = el('div', 'rail-item')
+    if (t.status === 'done') box.classList.add('rail-item--done')
+    if (t.status === 'failed') box.classList.add('rail-item--failed')
+
+    const top = el('div', 'rail-item__top')
+    top.append(el('div', 'rail-item__title', t.title || t.kind))
+    const state = el('span', `rail-item__state rail-item__state--${t.status === 'running' ? 'run' : t.status}`, taskStateLabel(t.status))
+    top.append(state)
+    box.append(top)
+
+    const bar = el('div', 'rail-bar')
+    const fill = el('div', 'rail-bar__fill')
+    fill.style.width = `${t.status === 'done' ? 100 : t.percent || 0}%`
+    bar.append(fill)
+    box.append(bar)
+
+    box.append(el('div', 'rail-item__msg', t.message || `${t.percent || 0}%`))
+    list.append(box)
+  }
+}
+
+function openRail() {
+  $('#taskRail').hidden = false
+  refreshTasks()
+}
+
+function closeRail() {
+  $('#taskRail').hidden = true
+}
+
+async function refreshTasks() {
+  const list = await window.autoed.tasksList().catch(() => [])
+  railTasks = Array.isArray(list) ? list : []
+  renderRail()
+}
+
+if (window.autoed.onTasksUpdate) {
+  window.autoed.onTasksUpdate((list) => {
+    railTasks = Array.isArray(list) ? list : []
+    // 有新任务时自动展开边栏
+    if (railTasks.some((t) => t.status === 'running')) $('#taskRail').hidden = false
+    renderRail()
+  })
+}
+
+$('#taskBtn').addEventListener('click', () => {
+  if ($('#taskRail').hidden) openRail()
+  else closeRail()
+})
+$('#railClose').addEventListener('click', closeRail)
+$('#railClear').addEventListener('click', async () => {
+  railTasks = (await window.autoed.tasksClear().catch(() => [])) || []
+  renderRail()
+})
+
+// ---------------- 依赖体检 ----------------
+
+let depsResult = null
+
+function renderDepsResult() {
+  const box = $('#depsResult')
+  box.innerHTML = ''
+  if (!depsResult) return
+
+  const r = depsResult
+  box.append(
+    el(
+      'div',
+      'dep-hint',
+      `${T('扫描')} ${r.pythonFiles} 个 .py、${r.cFiles} 个 C/C++ 文件` +
+        (r.interpreter ? `　·　${T('检查环境')}：${r.interpreter}` : `　·　${T('未找到 Python 解释器')}`)
+    )
+  )
+
+  // Python
+  const py = el('div', 'dep-block')
+  py.append(el('div', 'dep-block__title', T('Python 缺失的包')))
+  if (r.pythonError) {
+    py.append(el('div', 'dep-hint', `${T('检查失败')}：${r.pythonError}`))
+  } else if (!r.missingPython.length) {
+    py.append(el('div', 'dep-block__empty', T('没有缺失，环境是齐的')))
+  } else {
+    for (const m of r.missingPython) {
+      const row = el('div', 'dep-row')
+      const cb = document.createElement('input')
+      cb.type = 'checkbox'
+      cb.checked = true
+      cb.dataset.package = m.package
+      cb.dataset.module = m.module
+      row.append(cb)
+      row.append(el('span', 'dep-row__name', m.module))
+      if (m.package !== m.module) row.append(el('span', 'dep-row__to', `→ pip install ${m.package}`))
+      row.append(el('span', 'dep-row__files', `${m.fileCount} 处：${m.files.join(', ')}`))
+      py.append(row)
+    }
+    const actions = el('div', 'dep-actions')
+    const btn = el('button', 'primary', T('安装所选'))
+    btn.addEventListener('click', async () => {
+      const pkgs = [...py.querySelectorAll('input[type=checkbox]:checked')].map((x) => x.dataset.package)
+      if (!pkgs.length) return
+      btn.disabled = true
+      const res = await window.autoed
+        .depsInstall({ pythonExe: $('#depsPython').value, packages: pkgs })
+        .catch((e) => ({ ok: false, error: e.message }))
+      btn.disabled = false
+      if (res.ok) {
+        await scanDeps()
+      } else {
+        toast(`${T('安装失败')}：${res.error || ''}`)
+      }
+    })
+    actions.append(btn)
+    py.append(actions)
+  }
+  box.append(py)
+
+  // C
+  const cbox = el('div', 'dep-block')
+  cbox.append(el('div', 'dep-block__title', T('C/C++ 缺失的头文件')))
+  if (!r.missingC.length) {
+    cbox.append(el('div', 'dep-block__empty', T('没有缺失')))
+  } else {
+    for (const m of r.missingC) {
+      const row = el('div', 'dep-row dep-row--c')
+      row.append(el('span', 'dep-row__name', `<${m.header}>`))
+      row.append(el('span', 'dep-row__to', m.hint))
+      row.append(el('span', 'dep-row__files', `${m.fileCount} 处`))
+      cbox.append(row)
+    }
+    cbox.append(el('div', 'dep-hint', T('这些库需要自行编译安装，AutoED 只负责找出来。')))
+  }
+  box.append(cbox)
+}
+
+async function loadPythons() {
+  const res = await window.autoed.depsPythons().catch(() => ({ ok: false }))
+  const sel = $('#depsPython')
+  sel.innerHTML = ''
+  if (!res.ok || !res.list.length) {
+    sel.append(new Option(T('没找到可用的 Python'), ''))
+    return
+  }
+  for (const p of res.list) sel.append(new Option(p.label, p.path))
+}
+
+async function scanDeps() {
+  const folder = $('#depsFolder').value.trim()
+  if (!folder) {
+    toast(T('先选一个项目目录'))
+    return
+  }
+  const res = await window.autoed
+    .depsScan({ folder, pythonExe: $('#depsPython').value, installRoot: $('#installRoot').value.trim() })
+    .catch((e) => ({ ok: false, error: e.message }))
+  if (!res.ok) {
+    $('#depsResult').innerHTML = ''
+    $('#depsResult').append(el('div', 'dep-hint', `${T('扫描失败')}：${res.error}`))
+    return
+  }
+  depsResult = res.result
+  renderDepsResult()
+}
+
+function openDeps() {
+  $('#deps').hidden = false
+  if (!$('#depsPython').options.length) loadPythons()
+  window.autoed.depsWatched().then((r) => {
+    if (r && r.ok && depsResult) $('#depsWatch').checked = r.list.includes(depsResult.folder)
+  })
+}
+
+function closeDeps() {
+  $('#deps').hidden = true
+}
+
+$('#depsBtn').addEventListener('click', openDeps)
+$('#depsClose').addEventListener('click', closeDeps)
+$('#deps').addEventListener('click', (e) => {
+  if (e.target.id === 'deps') closeDeps()
+})
+$('#depsPick').addEventListener('click', async () => {
+  const res = await window.autoed.depsPickFolder().catch(() => ({ ok: false }))
+  if (res.ok) {
+    $('#depsFolder').value = res.folder
+    scanDeps()
+  }
+})
+$('#depsScanBtn').addEventListener('click', scanDeps)
+$('#depsWatch').addEventListener('change', async (e) => {
+  const folder = depsResult && depsResult.folder
+  if (!folder) {
+    e.target.checked = false
+    toast(T('先扫描一次再开启监视'))
+    return
+  }
+  await window.autoed.depsWatch({ folder, enable: e.target.checked }).catch(() => {})
+})
+
+// 保存文件后自动重扫
+if (window.autoed.onDepsChanged) {
+  window.autoed.onDepsChanged(async (evt) => {
+    if (!depsResult || evt.folder !== depsResult.folder) return
+    await scanDeps()
+    const n = (depsResult.missingPython || []).length
+    if (n > 0) {
+      toast(`${T('检测到')} ${n} ${T('个缺失依赖')}`)
+      $('#deps').hidden = false
+      renderDepsResult()
+    }
+  })
+}
