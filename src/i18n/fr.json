@@ -507,5 +507,6 @@
   "编译器": "Compilateur",
   "构建器": "Generateur",
   "CMake 依赖都能找到": "Tous les paquets CMake sont presents",
-  "这些是 CMake 包，需要 vcpkg 或官方 SDK 安装后配置 CMAKE_PREFIX_PATH；AutoED 只负责找出来。": "Paquets CMake : installez-les via vcpkg ou le SDK officiel puis definissez CMAKE_PREFIX_PATH. Cet outil ne fait que les signaler."
+  "这些是 CMake 包，需要 vcpkg 或官方 SDK 安装后配置 CMAKE_PREFIX_PATH；AutoED 只负责找出来。": "Paquets CMake : installez-les via vcpkg ou le SDK officiel puis definissez CMAKE_PREFIX_PATH. Cet outil ne fait que les signaler.",
+  "查看详情": "Voir les details"
 }

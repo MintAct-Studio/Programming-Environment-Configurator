@@ -507,5 +507,6 @@
   "编译器": "컴파일러",
   "构建器": "빌더",
   "CMake 依赖都能找到": "모든 CMake 패키지를 찾았습니다",
-  "这些是 CMake 包，需要 vcpkg 或官方 SDK 安装后配置 CMAKE_PREFIX_PATH；AutoED 只负责找出来。": "CMake 패키지입니다. vcpkg 또는 공식 SDK로 설치하고 CMAKE_PREFIX_PATH를 설정하세요(이 도구는 찾기만 합니다)."
+  "这些是 CMake 包，需要 vcpkg 或官方 SDK 安装后配置 CMAKE_PREFIX_PATH；AutoED 只负责找出来。": "CMake 패키지입니다. vcpkg 또는 공식 SDK로 설치하고 CMAKE_PREFIX_PATH를 설정하세요(이 도구는 찾기만 합니다).",
+  "查看详情": "자세히 보기"
 }

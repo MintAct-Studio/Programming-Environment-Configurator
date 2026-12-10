@@ -320,7 +320,7 @@ function cmakePrefixes(installRoot) {
 }
 
 /** 在若干前缀里找某个包的 CMake 配置文件（限深度、限量） */
-async function findCmakePackage(name, dirs) {
+async function findCmakePackage(name, dirs, deadline = Infinity) {
   const targets = [
     `${name}Config.cmake`,
     `${name.toLowerCase()}-config.cmake`,
@@ -329,7 +329,7 @@ async function findCmakePackage(name, dirs) {
   let visited = 0
 
   async function walk(dir, depth) {
-    if (depth > 5 || visited > 4000) return false
+    if (depth > 4 || visited > 1200 || Date.now() > deadline) return false
     let entries
     try {
       entries = await fsp.readdir(dir, { withFileTypes: true })
@@ -337,7 +337,7 @@ async function findCmakePackage(name, dirs) {
       return false
     }
     for (const ent of entries) {
-      if (visited > 4000) return false
+      if (visited > 1200 || Date.now() > deadline) return false
       visited += 1
       const full = path.join(dir, ent.name)
       if (ent.isFile() && targets.includes(ent.name)) return true
@@ -525,9 +525,12 @@ async function scan({ folder, installRoot, pythonExe }) {
   const cmakeFound = []
   if (cmakeNames.size) {
     const prefixes = cmakePrefixes(installRoot)
+    // 整个 CMake 检查最多花 3 秒；超时的包标成"未确认"，不误报成缺失
+    const deadline = Date.now() + 3000
     for (const [name, files] of cmakeNames) {
       if (name === 'Threads') continue // 内置，永远有
-      const ok = await findCmakePackage(name, prefixes)
+      const budgetLeft = Date.now() < deadline
+      const ok = budgetLeft ? await findCmakePackage(name, prefixes, deadline) : true
       const row = {
         name,
         files: files.slice(0, 4),

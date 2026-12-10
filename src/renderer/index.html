@@ -199,6 +199,19 @@
       </div>
     </div>
   </div>
+  <div id="depsPrompt" class="prompt" hidden>
+    <div class="prompt__card">
+      <div class="prompt__icon">!</div>
+      <h2 id="promptTitle">检测到依赖未安装</h2>
+      <p class="prompt__sub" id="promptSub"></p>
+      <pre class="prompt__detail" id="promptDetail"></pre>
+      <p class="prompt__hint" id="promptHint"></p>
+      <div class="prompt__actions">
+        <button id="promptGo" class="primary">立即安装</button>
+        <button id="promptLater" class="ghost">稍后</button>
+      </div>
+    </div>
+  </div>
   <div id="deps" class="deps" hidden>
     <div class="deps__card">
       <div class="deps__head">

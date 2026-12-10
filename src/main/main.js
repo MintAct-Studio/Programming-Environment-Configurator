@@ -840,6 +840,8 @@ app.whenReady().then(async () => {
 
   // 界面可能还没就绪，先存一份最近一次缺失，等界面起来自己来拿
   let lastMissingPayload = null
+  let lastPromptPayload = null
+  ipcMain.handle('deps:lastPrompt', async () => lastPromptPayload)
   ipcMain.handle('deps:lastMissing', async () => lastMissingPayload)
 
   // ---- 开机自启 ----
@@ -978,13 +980,19 @@ app.whenReady().then(async () => {
           }
 
           const missing = result.missingPython || []
-          if (!missing.length) {
+          const cmakeMissing = (result.cmake && result.cmake.missing) || []
+          if (!missing.length && !cmakeMissing.length) {
             rec.lastKey = ''
             return
           }
 
           // 同一批缺失只提醒一次；内容变了或者隔了 30 秒才再提醒
-          const key = missing.map((m) => m.package).sort().join('|')
+          const key = [
+            ...missing.map((m) => `pkg:${m.package}`),
+            ...cmakeMissing.map((m) => `cmake:${m.name}`)
+          ]
+            .sort()
+            .join('|')
           const now = Date.now()
           const changed = key !== rec.lastKey
           const cooled = now - rec.lastNotifyAt > 30000
@@ -998,10 +1006,13 @@ app.whenReady().then(async () => {
 
           const lang = NOTIFY_TEXT[s.locale] ? s.locale : 'en'
           const t = NOTIFY_TEXT[lang]
-          const names = missing.slice(0, 3).map((m) => m.package).join('、') +
-            (missing.length > 3 ? ` 等 ${missing.length} 个` : '')
+          const pyNames = missing.map((m) => m.package)
+          const cmNames = cmakeMissing.map((m) => m.name)
+          const total = pyNames.length + cmNames.length
+          const shown = [...pyNames, ...cmNames].slice(0, 3).join('、')
+          const names = shown + (total > 3 ? ` 等 ${total} 个` : '')
 
-          const titleText = t.title(missing.length)
+          const titleText = t.title(total)
           const bodyText = t.body(names)
 
           // 原生通知：安装版有快捷方式才能显示
@@ -1022,8 +1033,9 @@ app.whenReady().then(async () => {
                 title: titleText,
                 body: bodyText,
                 folder,
-                count: missing.length,
-                packages: missing.map((m) => m.package),
+                count: total,
+                packages: pyNames,
+                cmakePackages: cmNames,
                 pythonExe: rec.pythonExe,
                 installRoot: rec.installRoot,
                 at: Date.now()
@@ -1101,8 +1113,10 @@ app.whenReady().then(async () => {
           installRoot: w.installRoot || pickInstallRoot(),
           pythonExe: w.pythonExe || null
         })
-        if (r.missingPython && r.missingPython.length) {
-          hits.push({ folder: w.folder, pythonExe: w.pythonExe, installRoot: w.installRoot, result: r })
+        const py = (r.missingPython || []).length
+        const cm = (r.cmake && r.cmake.missing ? r.cmake.missing : []).length
+        if (py || cm) {
+          hits.push({ folder: w.folder, pythonExe: w.pythonExe, installRoot: w.installRoot, result: r, py, cm })
         }
       } catch (err) {
         logger.warn('deps', `扫描 ${w.folder} 失败：${err.message}`)
@@ -1122,39 +1136,50 @@ app.whenReady().then(async () => {
       }
     }
 
-    const total = hits.reduce((n, h) => n + h.result.missingPython.length, 0)
-    const names = hits.flatMap((h) => h.result.missingPython.map((m) => m.package)).slice(0, 5)
-    const detail = hits.map((h) => `· ${h.folder}\n  ${h.result.missingPython.map((m) => m.package).join('、')}`).join('\n')
+    const totalPy = hits.reduce((n, h) => n + h.py, 0)
+    const totalCm = hits.reduce((n, h) => n + h.cm, 0)
+    const total = totalPy + totalCm
 
-    const { response } = await dialog.showMessageBox({
-      type: 'warning',
-      title: '缺少依赖',
-      message: `检测到 ${total} 个依赖未安装`,
-      detail: `${detail}\n\n是否现在安装？点「立即安装」会打开主界面并在控制台里执行 pip。`,
-      buttons: ['立即安装', '稍后'],
-      defaultId: 0,
-      cancelId: 1,
-      noLink: true
-    })
+    // 逐目录列出：Python 包和 CMake 包分开写，用户一眼能看出哪些能自动装
+    const detail = hits
+      .map((h) => {
+        const lines = [`· ${h.folder}`]
+        if (h.py) lines.push(`  Python：${h.result.missingPython.map((m) => m.package).join('、')}`)
+        if (h.cm) lines.push(`  CMake ：${h.result.cmake.missing.map((m) => m.name).join('、')}`)
+        return lines.join('\n')
+      })
+      .join('\n')
 
-    if (response !== 0) {
-      logger.info('deps', '用户选择稍后')
-      return
-    }
+    const canInstall = totalPy > 0
+    const sumLine = [
+      totalPy ? `Python ${totalPy} 个` : '',
+      totalCm ? `CMake ${totalCm} 个` : ''
+    ].filter(Boolean).join('　·　')
 
     const first = hits[0]
-    const packages = [...new Set(hits.flatMap((h) => h.result.missingPython.map((m) => m.package)))]
+    const packages = [...new Set(hits.flatMap((h) => (h.result.missingPython || []).map((m) => m.package)))]
+
+    // 用应用内弹窗而不是系统对话框：样式统一、能截图验证、不会被系统拦住
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore()
       mainWindow.show()
       mainWindow.focus()
-      mainWindow.webContents.send('deps:autoinstall', {
+      lastPromptPayload = {
+        total,
+        totalPy,
+        totalCm,
+        sumLine,
+        detail,
+        canInstall,
         folder: first.folder,
         pythonExe: first.pythonExe,
         installRoot: first.installRoot,
         packages,
-        result: first.result
-      })
+        result: first.result,
+        at: Date.now()
+      }
+      mainWindow.webContents.send('deps:prompt', lastPromptPayload)
+      logger.info('deps', `已弹出依赖提示（Python ${totalPy} / CMake ${totalCm}）`)
     }
   }
   // 开发/自测用：立刻发一条通知，检查系统是否放行

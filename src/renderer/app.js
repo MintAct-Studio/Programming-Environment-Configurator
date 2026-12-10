@@ -2616,18 +2616,25 @@ function showMissingCard(payload) {
       openDeps()
       if (payload.folder) scanDeps()
     },
-    onInstall:
-      payload.packages && payload.packages.length
-        ? () =>
-            installViaConsole({
-              packages: payload.packages,
-              pythonExe: payload.pythonExe,
-              installRoot: payload.installRoot
-            })
-        : null
+    onInstall: () => {
+      if (payload.packages && payload.packages.length) {
+        installViaConsole({
+          packages: payload.packages,
+          pythonExe: payload.pythonExe,
+          installRoot: payload.installRoot
+        })
+      } else {
+        // 只有 CMake 库时没法自动装，打开面板看具体命令
+        if (payload.folder) $('#depsFolder').value = payload.folder
+        openDeps()
+        if (payload.folder) scanDeps()
+      }
+    },
+    installLabel:
+      payload.packages && payload.packages.length ? T('立即安装') : T('查看详情')
   })
 }
-function showToastCard({ title, body, folder, count, onOpen, onInstall }) {
+function showToastCard({ title, body, folder, count, onOpen, onInstall, installLabel }) {
   const stack = $('#toastStack')
   if (!stack) return
 
@@ -2642,7 +2649,7 @@ function showToastCard({ title, body, folder, count, onOpen, onInstall }) {
   // 「安装 / 稍后」按钮
   if (typeof onInstall === 'function') {
     const actions = el('div', 'tcard__actions')
-    const go = el('button', 'tcard__btn tcard__btn--primary', T('立即安装'))
+    const go = el('button', 'tcard__btn tcard__btn--primary', installLabel || T('立即安装'))
     go.addEventListener('click', (e) => {
       e.stopPropagation()
       onInstall()
@@ -2723,9 +2730,15 @@ if (window.autoed.onDepsAutoinstall) {
     if (!payload) return
     if (payload.folder) $('#depsFolder').value = payload.folder
     if (payload.result) depsResult = payload.result
+    if (!payload.packages || !payload.packages.length) {
+      openDeps()
+      await loadPythons()
+      if (payload.folder) await scanDeps()
+      return
+    }
     $('#deps').hidden = true
     await installViaConsole({
-      packages: payload.packages || [],
+      packages: payload.packages,
       pythonExe: payload.pythonExe,
       installRoot: payload.installRoot
     })
@@ -2754,4 +2767,61 @@ if (window.autoed.onDepsInstalled) {
     }
     toast(e.target.checked ? T('已开启开机自动检测') : T('已关闭开机自动检测'))
   })
+})()
+
+// ---------------- 开机依赖提示弹窗 ----------------
+
+let pendingPrompt = null
+
+function showDepsPrompt(payload) {
+  if (!payload) return
+  pendingPrompt = payload
+  const box = $('#depsPrompt')
+  $('#promptTitle').textContent = `${T('检测到')} ${payload.total} ${T('个依赖未安装')}`
+  $('#promptSub').textContent = payload.sumLine || ''
+  $('#promptDetail').textContent = payload.detail || ''
+  $('#promptHint').textContent = payload.canInstall
+    ? T('点「立即安装」会打开内置控制台，在里面执行 pip 安装 Python 包。')
+    : T('这些是 CMake 库，需要用 vcpkg 或官方 SDK 安装，点「查看详情」会打开依赖面板并给出命令。')
+  $('#promptGo').textContent = payload.canInstall ? T('立即安装') : T('查看详情')
+  box.hidden = false
+}
+
+function closeDepsPrompt() {
+  $('#depsPrompt').hidden = true
+}
+
+$('#promptLater').addEventListener('click', closeDepsPrompt)
+$('#promptGo').addEventListener('click', async () => {
+  const p = pendingPrompt
+  closeDepsPrompt()
+  if (!p) return
+  if (p.canInstall && p.packages && p.packages.length) {
+    await installViaConsole({
+      packages: p.packages,
+      pythonExe: p.pythonExe,
+      installRoot: p.installRoot
+    })
+  } else {
+    if (p.folder) $('#depsFolder').value = p.folder
+    openDeps()
+    await loadPythons()
+    if (p.folder) await scanDeps()
+  }
+})
+
+if (window.autoed.onDepsPrompt) {
+  window.autoed.onDepsPrompt((payload) => showDepsPrompt(payload))
+}
+
+// 界面就绪前主进程可能已经弹过提示，这里补拉一次
+;(async () => {
+  for (let i = 0; i < 8; i += 1) {
+    const last = await window.autoed.depsLastPrompt().catch(() => null)
+    if (last) {
+      showDepsPrompt(last)
+      break
+    }
+    await new Promise((r) => setTimeout(r, 1500))
+  }
 })()

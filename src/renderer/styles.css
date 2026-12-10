@@ -1698,3 +1698,32 @@ html.is-detached .panel {
   background: #2f6fd0; border-color: #2f6fd0; color: #fff; font-weight: 600;
 }
 .tcard__btn--primary:hover { background: #3b7ee0; }
+
+/* ---------- 依赖提示弹窗 ---------- */
+.prompt {
+  position: fixed; inset: 0; z-index: 65;
+  background: rgba(6, 9, 14, .78); backdrop-filter: blur(5px);
+  display: grid; place-items: center; padding: 24px;
+  animation: tutorialIn .18s ease;
+}
+.prompt[hidden] { display: none; }
+.prompt__card {
+  width: min(560px, 100%);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+  padding: 26px 28px 22px; box-shadow: 0 24px 70px rgba(0, 0, 0, .6);
+}
+.prompt__icon {
+  width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
+  background: rgba(245, 158, 11, .14); border: 1px solid rgba(245, 158, 11, .4);
+  color: #fbbf24; font-size: 22px; font-weight: 700; margin-bottom: 14px;
+}
+.prompt__card h2 { font-size: 19px; font-weight: 700; margin-bottom: 6px; }
+.prompt__sub { font-size: 12.5px; color: var(--muted); margin-bottom: 14px; }
+.prompt__detail {
+  font-family: Consolas, monospace; font-size: 11.5px; line-height: 1.8;
+  color: #a9b8ce; background: #0b0f16; border: 1px solid var(--line);
+  border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;
+  max-height: 190px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+}
+.prompt__hint { font-size: 12px; color: #7f8ea6; line-height: 1.7; margin-bottom: 18px; }
+.prompt__actions { display: flex; gap: 10px; justify-content: flex-end; }

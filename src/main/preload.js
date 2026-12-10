@@ -61,6 +61,12 @@ contextBridge.exposeInMainWorld('autoed', {
   depsLastMissing: () => ipcRenderer.invoke('deps:lastMissing'),
   autostartGet: () => ipcRenderer.invoke('autostart:get'),
   autostartSet: (enabled) => ipcRenderer.invoke('autostart:set', { enabled }),
+  depsLastPrompt: () => ipcRenderer.invoke('deps:lastPrompt'),
+  onDepsPrompt: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on('deps:prompt', handler)
+    return () => ipcRenderer.removeListener('deps:prompt', handler)
+  },
   onDepsAutoinstall: (callback) => {
     const handler = (_event, payload) => callback(payload)
     ipcRenderer.on('deps:autoinstall', handler)
