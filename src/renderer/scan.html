@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>模型环境控制器</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    body {
+      display: grid; place-items: center;
+      font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+      -webkit-app-region: drag;
+    }
+    .card {
+      width: calc(100% - 8px);
+      background: #202020;
+      border: 1px solid rgba(255, 255, 255, .09);
+      border-radius: 8px;
+      padding: 14px 16px 12px;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, .6);
+      color: #f3f3f3;
+      box-sizing: border-box;
+    }
+    .row { display: flex; gap: 12px; }
+    .icon {
+      width: 30px; height: 30px; border-radius: 6px; flex: none;
+      display: grid; place-items: center; font-size: 15px;
+      background: rgba(245, 158, 11, .18); color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, .35);
+    }
+    .body { flex: 1; min-width: 0; }
+    .title { font-size: 13px; font-weight: 600; margin-bottom: 3px; }
+    .text { font-size: 12px; color: #b9b9b9; line-height: 1.55; word-break: break-all; }
+    .actions { display: flex; gap: 8px; margin-top: 12px; -webkit-app-region: no-drag; }
+    button {
+      flex: 1; padding: 7px 10px; border-radius: 5px; font-size: 12px; cursor: pointer;
+      background: rgba(255, 255, 255, .07); color: #e6e6e6;
+      border: 1px solid rgba(255, 255, 255, .12); font-family: inherit;
+    }
+    button:hover { background: rgba(255, 255, 255, .13); }
+    .primary { background: #2f6fd0; border-color: #2f6fd0; color: #fff; font-weight: 600; }
+    .primary:hover { background: #3b7ee0; }
+    .close {
+      position: absolute; top: 8px; right: 10px; width: 20px; height: 20px;
+      border: none; background: transparent; color: #8a8a8a; font-size: 14px;
+      cursor: pointer; -webkit-app-region: no-drag; padding: 0;
+    }
+    .close:hover { color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <button class="close" id="close">×</button>
+    <div class="row">
+      <div class="icon">!</div>
+      <div class="body">
+        <div class="title" id="title">检测到依赖未安装</div>
+        <div class="text" id="text"></div>
+        <div class="actions">
+          <button class="primary" id="install">安装依赖项</button>
+          <button id="skip">不安装</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const q = new URLSearchParams(location.search)
+    const lang = q.get('lang') || 'zh'
+    document.getElementById('title').textContent = q.get('title') || '检测到依赖未安装'
+    document.getElementById('text').textContent = q.get('text') || ''
+    document.getElementById('install').textContent = q.get('installLabel') || '安装依赖项'
+    document.getElementById('skip').textContent = q.get('skipLabel') || '不安装'
+
+    const decide = (action) => window.scanApi.decide(action)
+    document.getElementById('install').addEventListener('click', () => decide('install'))
+    document.getElementById('skip').addEventListener('click', () => decide('skip'))
+    document.getElementById('close').addEventListener('click', () => decide('later'))
+  </script>
+</body>
+</html>

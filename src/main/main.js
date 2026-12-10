@@ -1,8 +1,11 @@
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, shell, session, Notification } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, session, Notification, screen } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const path = require('node:path')
 const fs = require('node:fs/promises')
+const fss = require('node:fs')
+const os = require('node:os')
+const { spawn } = require('node:child_process')
 
 const { probePermission } = require('../core/permission')
 const { probeHardware } = require('../core/hardware')
@@ -32,6 +35,17 @@ const { pickInstallRoot } = require('../core/drive')
 
 // Windows 上系统通知靠 AppUserModelId 归属到应用，必须在建窗口前设好
 app.setAppUserModelId('org.modelenv.app')
+
+// 系统通知里的按钮靠自定义协议回调进来
+try {
+  if (!app.isPackaged) {
+    app.setAsDefaultProtocolClient('modelenv', process.execPath, [path.resolve(app.getAppPath())])
+  } else {
+    app.setAsDefaultProtocolClient('modelenv')
+  }
+} catch {
+  /* 注册失败不影响主流程 */
+}
 const { verify: watermarkVerify } = require('../core/watermark')
 
 /**
@@ -319,7 +333,22 @@ function createPanelWindow(panel, pos) {
       console.log(`[renderer:${key}] did-fail-load ${code} ${desc}`)
     })
   }
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    // 按窗口实际尺寸贴到工作区右下角，避免 DPI 换算把窗口推出屏幕
+    try {
+      const area = screen.getPrimaryDisplay().workArea
+      const b = win.getBounds()
+      win.setBounds({
+        x: Math.round(area.x + area.width - b.width - 14),
+        y: Math.round(area.y + area.height - b.height - 14),
+        width: b.width,
+        height: b.height
+      })
+    } catch {
+      /* 定位失败就用默认位置 */
+    }
+    win.show()
+  })
   win.on('closed', () => panelWindows.delete(key))
   panelWindows.set(key, win)
   logger.info('ui', `打开独立窗口：${PANEL_TITLES[key]}`)
@@ -341,7 +370,7 @@ function applyAutostart(enabled) {
     app.setLoginItemSettings({
       openAtLogin: Boolean(enabled),
       path: process.execPath,
-      args: isDev ? [path.resolve(app.getAppPath()), '--startup'] : ['--startup']
+      args: isDev ? [path.resolve(app.getAppPath()), '--scan-only'] : ['--scan-only']
     })
     const now = app.getLoginItemSettings({ path: process.execPath }).openAtLogin
     logger.info('autostart', `开机自启 ${enabled ? '开启' : '关闭'}（当前状态 ${now}）`)
@@ -593,8 +622,245 @@ function createWindow() {
   })
 }
 
+
+/* ---------------- 开机扫描模块（无主界面） ---------------- */
+
+const DEPS_PAYLOAD = path.join(os.tmpdir(), 'modelenv-deps.json')
+
+/**
+ * 拉起本体并安装依赖：待装内容写进临时文件，再把完整程序叫起来。
+ */
+function launchFullAppWithInstall(payload) {
+  try {
+    fss.writeFileSync(DEPS_PAYLOAD, JSON.stringify(payload || {}), 'utf8')
+    const args = app.isPackaged
+      ? [`--install-deps=${DEPS_PAYLOAD}`]
+      : [path.resolve(app.getAppPath()), `--install-deps=${DEPS_PAYLOAD}`]
+    const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore' })
+    child.unref()
+    logger.info('scan', '已拉起主程序执行安装')
+    return true
+  } catch (err) {
+    logger.error('scan', `拉起主程序失败：${err.message}`)
+    return false
+  }
+}
+
+/** WinRT 系统通知（带「安装依赖项 / 不安装」两个按钮） */
+function showToastWithButtons({ title, body, lang }) {
+  const isZh = String(lang || '').startsWith('zh')
+  const installLabel = isZh ? '安装依赖项' : 'Install dependencies'
+  const skipLabel = isZh ? '不安装' : 'Not now'
+  const esc = (t) => String(t).replace(/[<&>"]/g, '')
+  const xml = `<toast scenario="reminder">
+  <visual><binding template="ToastText02">
+    <text id="1">${esc(title)}</text>
+    <text id="2">${esc(body)}</text>
+  </binding></visual>
+  <actions>
+    <action content="${installLabel}" arguments="modelenv://install" activationType="protocol"/>
+    <action content="${skipLabel}" arguments="modelenv://skip" activationType="protocol"/>
+  </actions>
+</toast>`
+
+  const ps = `
+$ErrorActionPreference = 'Stop'
+try {
+  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null
+  [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType=WindowsRuntime] | Out-Null
+  $xml = @'
+${xml}
+'@
+  $doc = New-Object Windows.Data.Xml.Dom.XmlDocument
+  $doc.LoadXml($xml)
+  $toast = New-Object Windows.UI.Notifications.ToastNotification $doc
+  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('org.modelenv.app').Show($toast)
+} catch { }
+`
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
+        { windowsHide: true, stdio: 'ignore' }
+      )
+      child.on('error', () => resolve(false))
+      child.on('exit', (code) => {
+        logger.info('scan', `系统通知已发出（exit=${code}）`)
+        resolve(code === 0)
+      })
+      setTimeout(() => resolve(true), 4000)
+    } catch (err) {
+      logger.warn('scan', `系统通知失败：${err.message}`)
+      resolve(false)
+    }
+  })
+}
+
+/**
+ * 开机入口：只扫描，不建主界面。
+ * 有缺失就弹一个桌面右下角的小提示（外加系统通知），
+ * 用户点「安装依赖项」才拉起完整程序。
+ */
+async function runScanOnlyMode() {
+  const s = await readSettings()
+  const folders = Array.isArray(s.watchedFolders) ? s.watchedFolders : []
+  if (!folders.length) {
+    app.quit()
+    return
+  }
+
+  logger.info('scan', `开机扫描模块启动（${folders.length} 个目录）`)
+
+  const hits = []
+  for (const w of folders) {
+    try {
+      const r = await deps.scan({
+        folder: w.folder,
+        installRoot: w.installRoot || pickInstallRoot(),
+        pythonExe: w.pythonExe || null
+      })
+      const py = (r.missingPython || []).length
+      const cm = r.cmake && r.cmake.missing ? r.cmake.missing.length : 0
+      if (py || cm) {
+        hits.push({ folder: w.folder, pythonExe: w.pythonExe, installRoot: w.installRoot, result: r, py, cm })
+      }
+    } catch (err) {
+      logger.warn('scan', `扫描 ${w.folder} 失败：${err.message}`)
+    }
+  }
+
+  if (!hits.length) {
+    logger.info('scan', '没有缺失，直接退出')
+    app.quit()
+    return
+  }
+
+  const totalPy = hits.reduce((n, h) => n + h.py, 0)
+  const totalCm = hits.reduce((n, h) => n + h.cm, 0)
+  const packages = [...new Set(hits.flatMap((h) => (h.result.missingPython || []).map((m) => m.package)))]
+  const names = [
+    ...hits.flatMap((h) => (h.result.missingPython || []).map((m) => m.package)),
+    ...hits.flatMap((h) => (h.result.cmake && h.result.cmake.missing ? h.result.cmake.missing.map((m) => m.name) : []))
+  ]
+
+  const title = `检测到 ${totalPy + totalCm} 个依赖未安装`
+  const body = names.slice(0, 4).join('、') + (names.length > 4 ? ' 等' : '')
+
+  const installPayload = {
+    folder: hits[0].folder,
+    pythonExe: hits[0].pythonExe,
+    installRoot: hits[0].installRoot,
+    packages,
+    result: hits[0].result
+  }
+
+  // 待安装内容落盘：通知按钮点进来时读它
+  try {
+    fss.writeFileSync(DEPS_PAYLOAD, JSON.stringify(installPayload), 'utf8')
+  } catch (err) {
+    logger.warn('scan', `写入待安装清单失败：${err.message}`)
+  }
+
+  const toastOk = await showToastWithButtons({ title, body, lang: s.locale })
+
+  // 通知发出去了就退出——按钮会通过 modelenv:// 重新拉起程序
+  if (toastOk) {
+    logger.info('scan', '通知已弹出，扫描模块退出')
+    app.quit()
+    return
+  }
+
+  const win = new BrowserWindow({
+    width: 400,
+    height: 176,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'scan-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+  win.setAlwaysOnTop(true, 'screen-saver')
+
+  win.loadFile(path.join(__dirname, '../renderer/scan.html'), {
+    query: { title, text: body, lang: s.locale || 'zh' }
+  })
+  win.once('ready-to-show', () => {
+    // 按窗口实际尺寸贴到工作区右下角，避免 DPI 换算把窗口推出屏幕
+    try {
+      const area = screen.getPrimaryDisplay().workArea
+      const b = win.getBounds()
+      win.setBounds({
+        x: Math.round(area.x + area.width - b.width - 14),
+        y: Math.round(area.y + area.height - b.height - 14),
+        width: b.width,
+        height: b.height
+      })
+    } catch {
+      /* 定位失败就用默认位置 */
+    }
+    win.show()
+  })
+
+  let decided = false
+  ipcMain.handle('scan:decide', async (_event, payload = {}) => {
+    if (decided) return { ok: true }
+    decided = true
+    const action = payload.action
+    logger.info('scan', `用户选择：${action}`)
+
+    if (action === 'install') {
+      launchFullAppWithInstall(installPayload)
+    } else {
+      // 记住这次拒绝；下次正常打开程序时还会再问一遍
+      await writeSettings({
+        ...(await readSettings()),
+        depsDismissedAt: new Date().toISOString(),
+        depsDismissedKey: names.slice(0, 6).join(',')
+      })
+    }
+    setTimeout(() => app.quit(), 150)
+    return { ok: true }
+  })
+
+  // 十分钟没人理就自己退，别一直挂在桌面上
+  setTimeout(
+    () => {
+      if (!decided) {
+        logger.info('scan', '提示超时，自动关闭')
+        app.quit()
+      }
+    },
+    10 * 60 * 1000
+  )
+}
+
 app.whenReady().then(async () => {
   ipcMain.on('ui:ready', () => markUiReady())
+
+  // 系统通知的按钮通过自定义协议回来
+  const protoUrl = process.argv.find((a) => a.startsWith('modelenv://'))
+  if (protoUrl && protoUrl.includes('skip')) {
+    await writeSettings({
+      ...(await readSettings()),
+      depsDismissedAt: new Date().toISOString()
+    })
+    logger.info('scan', '用户在通知里选择不安装')
+    app.quit()
+    return
+  }
+
+  // 开机只跑扫描模块：不建主界面，有缺失才弹提示
+  if (process.argv.includes('--scan-only')) {
+    await runScanOnlyMode()
+    return
+  }
 
   // 更名后 userData 目录变了，先把旧版设置搬过来
   await migrateLegacySettings()
@@ -1890,6 +2156,30 @@ app.whenReady().then(async () => {
   createWindow()
   if (!process.argv.some((a) => a.startsWith('--screenshot='))) createSplash()
   setupUpdater()
+
+  // 从系统通知的按钮或扫描模块拉起时，直接执行安装
+  const installArg = process.argv.find((a) => a.startsWith('--install-deps='))
+  const protoArg = process.argv.find((a) => a.startsWith('modelenv://'))
+  if (installArg || (protoArg && protoArg.includes('install'))) {
+    setTimeout(async () => {
+      const file = installArg ? installArg.slice('--install-deps='.length) : DEPS_PAYLOAD
+      const raw = await fs.readFile(file, 'utf8').catch(() => null)
+      if (!raw) return
+      let payload = null
+      try {
+        payload = JSON.parse(raw)
+      } catch {
+        return
+      }
+      if (!payload || !payload.packages || !payload.packages.length) return
+      logger.info('deps', `从通知拉起安装：${payload.packages.join(', ')}`)
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show()
+        mainWindow.focus()
+        mainWindow.webContents.send('deps:autoinstall', payload)
+      }
+    }, 3000)
+  }
 
   // 开机自启：保持注册表与实际设置一致，并做一次依赖扫描
   const bootSettings = await readSettings().catch(() => ({}))

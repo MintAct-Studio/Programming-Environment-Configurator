@@ -80,8 +80,10 @@ function run({ command, cwd }) {
 
   // /d 关闭 AutoRun，/s /c 保留引号语义，行为最接近用户手敲
   // 先把控制台代码页切到 UTF-8，否则 cmd 自带命令（ver/dir…）输出 GBK 会变乱码
-  const wrapped = `chcp 65001>nul & ${cmd}`
-  const proc = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', wrapped], {
+  // 整条命令自己拼好再交给 cmd：让 Node 自动加引号会把内部引号转义成 \"，
+  // cmd 不认这种转义，带路径的 python.exe 就会报"不是内部或外部命令"。
+  const proc = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${cmd}"`], {
+    windowsVerbatimArguments: true,
     cwd: workdir,
     windowsHide: true,
     env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
