@@ -10,7 +10,23 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="logo">AE</div>
+      <div class="logo">
+        <svg viewBox="0 0 1024 1024" width="100%" height="100%" aria-hidden="true">
+          <defs>
+            <linearGradient id="logoGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#3A6CFF" />
+              <stop offset="1" stop-color="#7C3AED" />
+            </linearGradient>
+          </defs>
+          <rect width="1024" height="1024" rx="230" fill="url(#logoGrad)" />
+          <path d="M272 716 L272 352 L512 604 L752 352 L752 716" fill="none" stroke="#ffffff"
+                stroke-width="92" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="272" cy="352" r="58" fill="#ffffff" />
+          <circle cx="752" cy="352" r="58" fill="#ffffff" />
+          <circle cx="272" cy="352" r="34" fill="#6EE7FF" />
+          <circle cx="752" cy="352" r="34" fill="#6EE7FF" />
+        </svg>
+      </div>
       <div class="brand__text">
         <h1>模型环境控制器</h1>
         <p>自动检测硬件，为这台机器挑一套合适的编程环境</p>

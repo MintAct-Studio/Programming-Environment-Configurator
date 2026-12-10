@@ -84,7 +84,10 @@
       "deleteAppDataOnUninstall": false,
       "artifactName": "AutoED-Setup-${version}.${ext}",
       "shortcutName": "模型环境控制器",
-      "uninstallDisplayName": "模型环境控制器"
+      "uninstallDisplayName": "模型环境控制器",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico"
     },
     "publish": [
       {
@@ -94,6 +97,7 @@
     ],
     "portable": {
       "artifactName": "AutoED-${version}-portable.${ext}"
-    }
+    },
+    "icon": "assets/icon.png"
   }
 }
