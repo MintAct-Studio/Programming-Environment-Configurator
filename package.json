@@ -82,7 +82,7 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false,
-      "artifactName": "AutoED-Setup-${version}.${ext}",
+      "artifactName": "ModelEnv-Setup-${version}.${ext}",
       "shortcutName": "模型环境控制器",
       "uninstallDisplayName": "模型环境控制器",
       "installerIcon": "assets/icon.ico",
@@ -96,7 +96,7 @@
       }
     ],
     "portable": {
-      "artifactName": "AutoED-${version}-portable.${ext}"
+      "artifactName": "ModelEnv-${version}-portable.${ext}"
     },
     "icon": "assets/icon.png"
   }
