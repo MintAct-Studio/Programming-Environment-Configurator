@@ -431,13 +431,19 @@ async function jetbrainsProjects() {
 /* ------------------------- 全局项目发现 ------------------------- */
 
 const HEAVY_DIRS = new Set([
+  'include', 'lib', 'libs', 'bin', 'obj', 'share', 'jbr', 'w64devkit', 'cpython-3.12.16-windows-x86_64-none',
+  'site-packages', 'dist-info', 'cmake', 'modules', 'packages', 'node_modules', 'migrations',
   'windows', 'program files', 'program files (x86)', 'programdata', '$recycle.bin',
   'system volume information', 'node_modules', '.git', '.svn', 'venv', '.venv', 'env',
   'site-packages', '__pycache__', '.idea', '.vscode', 'build', 'dist', 'out', 'target',
   'appdata', 'cache', 'temp', 'tmp', 'recovery', 'perflogs'
 ])
 
-/** 一个目录像不像"项目"：顶层有源码或 CMakeLists */
+/**
+ * 一个目录像不像"项目"。
+ * 除了源码，也认 IDE 标记（.idea / .vscode）和虚拟环境 ——
+ * 很多项目源码在 src/ 里，顶层只有 .idea 和 venv。
+ */
 async function looksLikeProject(dir) {
   let entries
   try {
@@ -447,16 +453,27 @@ async function looksLikeProject(dir) {
   }
   let score = 0
   const names = new Set()
+  let pyFiles = 0
+  let cFiles = 0
   for (const e of entries) {
     names.add(e.name.toLowerCase())
     if (!e.isFile()) continue
     const ext = path.extname(e.name).toLowerCase()
-    if (ext === '.py') score += 2
-    else if (['.c', '.cpp', '.h', '.hpp'].includes(ext)) score += 2
+    if (ext === '.py') pyFiles += 1
+    else if (['.c', '.cpp', '.cc'].includes(ext)) cFiles += 1
+    // 头文件不算分：include 目录里成千上万个 .h 会污染结果
   }
-  if (names.has('cmakelists.txt')) score += 3
-  if (names.has('pyproject.toml') || names.has('requirements.txt') || names.has('setup.py')) score += 2
-  return score >= 2 ? score : null
+  // 封顶，避免 "文件越多分越高" 把库目录顶到最前面
+  score += Math.min(pyFiles, 3) * 2
+  score += Math.min(cFiles, 3) * 2
+  if (names.has('cmakelists.txt')) score += 4
+  if (names.has('pyproject.toml') || names.has('requirements.txt') || names.has('setup.py')) score += 3
+  // IDE / 环境标记：源码可能在子目录里，这些标记是更强的信号
+  if (names.has('.idea')) score += 4
+  if (names.has('.vscode')) score += 1
+  if (names.has('venv') || names.has('.venv') || names.has('env')) score += 2
+  if (names.has('.git')) score += 2
+  return score >= 3 ? score : null
 }
 
 /** 项目自带的解释器优先 */
@@ -497,9 +514,11 @@ function globalRoots() {
  */
 async function discoverProjects(opts = {}) {
   const roots = opts.roots || globalRoots()
-  const maxDepth = opts.maxDepth || 2
+  const exclude = (opts.excludePaths || []).map((p) => path.resolve(p).toLowerCase())
+  const isExcluded = (p) => exclude.some((e) => path.resolve(p).toLowerCase().startsWith(e))
+  const maxDepth = opts.maxDepth || 4
   const maxProjects = opts.maxProjects || 40
-  const budget = Date.now() + (opts.budgetMs || 4000)
+  const budget = Date.now() + (opts.budgetMs || 6000)
   const found = []
   const seen = new Set()
   let visited = 0
@@ -510,6 +529,7 @@ async function discoverProjects(opts = {}) {
     if (visited > 4000) return
     visited += 1
 
+    if (isExcluded(dir)) return
     const score = await looksLikeProject(dir)
     if (score) {
       if (!seen.has(dir)) {

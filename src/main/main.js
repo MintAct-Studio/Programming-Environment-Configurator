@@ -771,6 +771,7 @@ async function runWatchDaemon() {
   logger.info('daemon', `常驻监视启动（显式 ${explicit.length} 个 · 全局 ${watchGlobal ? '开' : '关'}）`) 
 
   const active = new Map() // folder -> record
+  let initialNotified = 0
 
   const notifyIfMissing = async (rec) => {
     let result = null
@@ -854,6 +855,14 @@ async function runWatchDaemon() {
         notifyIfMissing(rec)
       })
       active.set(w.folder, rec)
+
+      // 开机时已存在的缺失：靠事件监听抓不到，主动扫一次
+      if (typeof initialNotified === 'number' && initialNotified < 3) {
+        initialNotified += 1
+        setTimeout(() => {
+          notifyIfMissing(rec)
+        }, 800 + initialNotified * 1200)
+      }
     } catch (err) {
       logger.warn('daemon', `监视 ${w.folder} 失败：${err.message}`)
     }
@@ -870,7 +879,13 @@ async function runWatchDaemon() {
     if (s.watchGlobal === false) return
     let list = []
     try {
-      list = await deps.discoverProjects({ maxDepth: 2, maxProjects: 24, budgetMs: 4000 })
+      const root = (await readSettings()).lastInstallRoot || pickInstallRoot()
+      list = await deps.discoverProjects({
+        maxDepth: 4,
+        maxProjects: 30,
+        budgetMs: 8000,
+        excludePaths: [root, app.getAppPath()]
+      })
     } catch (err) {
       logger.warn('daemon', `全局发现失败：${err.message}`)
       return
