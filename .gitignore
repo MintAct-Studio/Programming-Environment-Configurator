@@ -22,7 +22,12 @@ state.json.bak
 # ---- 宣传片、测试截图与素材（体积大 / 一手测试产物，不入库）----
 film/
 chars/
-docs/
+# 文档：只跟踪 Markdown 源，图片与生成的 HTML/PDF 不入库
+docs/*.png
+docs/*.jpg
+docs/*.jpeg
+docs/*.pdf
+docs/*.html
 screenshots/
 *.mp4
 *.wav

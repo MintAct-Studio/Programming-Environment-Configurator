@@ -20,7 +20,8 @@
     "checksums:refresh": "node tools/refresh-checksums.js",
     "i18n:check": "node tools/check-i18n.js",
     "i18n:extract": "python tools/extract-i18n.py",
-    "watermark:make": "node tools/make-watermark.js"
+    "watermark:make": "node tools/make-watermark.js",
+    "docs:html": "python tools/md-to-html.py"
   },
   "license": "MIT",
   "author": "MintAct Studio <1620684339@qq.com>",
