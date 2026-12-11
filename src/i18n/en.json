@@ -521,5 +521,7 @@
   "后台监视未运行，保存文件不会触发检查": "Background watcher is not running - saving files will not trigger a check",
   "启动监视": "Start watcher",
   "已在运行": "Running",
-  "正在启动…": "Starting..."
+  "正在启动…": "Starting...",
+  "打开依赖面板": "Open dependency panel",
+  "涉及多个项目，请逐个处理：点「打开依赖面板」按项目查看并安装。": "Several projects are affected - handle them one by one in the dependency panel."
 }

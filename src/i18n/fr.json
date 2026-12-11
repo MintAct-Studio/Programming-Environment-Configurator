@@ -521,5 +521,7 @@
   "后台监视未运行，保存文件不会触发检查": "La surveillance en arriere-plan est arretee : enregistrer ne declenche aucun controle",
   "启动监视": "Demarrer la surveillance",
   "已在运行": "En cours",
-  "正在启动…": "Demarrage..."
+  "正在启动…": "Demarrage...",
+  "打开依赖面板": "Ouvrir le panneau des dependances",
+  "涉及多个项目，请逐个处理：点「打开依赖面板」按项目查看并安装。": "Plusieurs projets sont concernes - traitez-les un par un dans le panneau des dependances."
 }

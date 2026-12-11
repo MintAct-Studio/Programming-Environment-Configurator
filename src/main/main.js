@@ -1838,10 +1838,29 @@ app.whenReady().then(async () => {
    */
   async function startupDependencyScan() {
     const s = await readSettings()
-    const folders = Array.isArray(s.watchedFolders) ? s.watchedFolders : []
+    // 每次启动都查一遍：手动添加的目录 + 全局发现的目录
+    const folders = Array.isArray(s.watchedFolders) ? [...s.watchedFolders] : []
+    if (s.watchGlobal !== false) {
+      try {
+        const root = s.lastInstallRoot || pickInstallRoot()
+        const discovered = await deps.discoverProjects({
+          maxDepth: 4,
+          maxProjects: 12,
+          budgetMs: 6000,
+          excludePaths: [root, app.getAppPath()]
+        })
+        for (const p of discovered) {
+          if (!folders.some((w) => w.folder === p.folder)) {
+            folders.push({ folder: p.folder, pythonExe: p.pythonExe || '', installRoot: root })
+          }
+        }
+      } catch (err) {
+        logger.warn('deps', `启动扫描发现项目失败：${err.message}`)
+      }
+    }
     if (!folders.length) return
 
-    logger.info('deps', `开机扫描 ${folders.length} 个目录`)
+    logger.info('deps', `启动扫描 ${folders.length} 个目录`)
 
     const hits = []
     for (const w of folders) {
@@ -1895,7 +1914,9 @@ app.whenReady().then(async () => {
     ].filter(Boolean).join('　·　')
 
     const first = hits[0]
-    const packages = [...new Set(hits.flatMap((h) => (h.result.missingPython || []).map((m) => m.package)))]
+    // 只有一个项目时可以直接装；多个项目时不能混着装（不同 venv 会装错地方）
+    const multi = hits.length > 1
+    const packages = multi ? [] : [...new Set((first.result.missingPython || []).map((m) => m.package))]
 
     // 用应用内弹窗而不是系统对话框：样式统一、能截图验证、不会被系统拦住
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1916,6 +1937,7 @@ app.whenReady().then(async () => {
         result: first.result,
         at: Date.now()
       }
+      lastPromptPayload.multi = multi
       mainWindow.webContents.send('deps:prompt', lastPromptPayload)
       logger.info('deps', `已弹出依赖提示（Python ${totalPy} / CMake ${totalCm}）`)
     }
@@ -2658,10 +2680,12 @@ app.whenReady().then(async () => {
   const autostartOn = bootSettings.autostart !== false
   autostartEnabled = autostartOn
   if (autostartOn) applyAutostart(true).catch(() => {})
-  if (autostartOn || process.argv.includes('--startup')) {
+  // 每次启动都做一次完整检查（不依赖自启开关）
+  const shooting = process.argv.some((a) => a.startsWith('--screenshot='))
+  if (!shooting || process.argv.includes('--scan-shot')) {
     setTimeout(() => {
-      startupDependencyScan().catch((err) => logger.warn('deps', `开机扫描失败：${err.message}`))
-    }, 3500)
+      startupDependencyScan().catch((err) => logger.warn('deps', `启动扫描失败：${err.message}`))
+    }, 3000)
   }
 
   // 主程序退出后，把常驻监视接回来（否则关掉窗口就没人盯着了）

@@ -2781,10 +2781,13 @@ function showDepsPrompt(payload) {
   $('#promptTitle').textContent = `${T('检测到')} ${payload.total} ${T('个依赖未安装')}`
   $('#promptSub').textContent = payload.sumLine || ''
   $('#promptDetail').textContent = payload.detail || ''
-  $('#promptHint').textContent = payload.canInstall
-    ? T('点「立即安装」会打开内置控制台，在里面执行 pip 安装 Python 包。')
-    : T('这些是 CMake 库，需要用 vcpkg 或官方 SDK 安装，点「查看详情」会打开依赖面板并给出命令。')
-  $('#promptGo').textContent = payload.canInstall ? T('立即安装') : T('查看详情')
+  const multi = Boolean(payload.multi)
+  $('#promptHint').textContent = multi
+    ? T('涉及多个项目，请逐个处理：点「打开依赖面板」按项目查看并安装。')
+    : payload.canInstall
+      ? T('点「立即安装」会打开内置控制台，在里面执行 pip 安装 Python 包。')
+      : T('这些是 CMake 库，需要用 vcpkg 或官方 SDK 安装，点「查看详情」会打开依赖面板并给出命令。')
+  $('#promptGo').textContent = multi ? T('打开依赖面板') : payload.canInstall ? T('立即安装') : T('查看详情')
   box.hidden = false
 }
 
@@ -2797,6 +2800,13 @@ $('#promptGo').addEventListener('click', async () => {
   const p = pendingPrompt
   closeDepsPrompt()
   if (!p) return
+  if (p.multi || !p.canInstall || !(p.packages && p.packages.length)) {
+    if (p.folder) $('#depsFolder').value = p.folder
+    openDeps()
+    await loadPythons()
+    if (p.folder) await scanDeps()
+    return
+  }
   if (p.canInstall && p.packages && p.packages.length) {
     await installViaConsole({
       packages: p.packages,
