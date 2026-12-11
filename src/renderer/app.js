@@ -2880,8 +2880,13 @@ async function refreshDaemonStatus() {
   const text = $('#daemonText')
   const btn = $('#daemonStartBtn')
   dot.className = `dot ${res.running ? 'dot--on' : 'dot--off'}`
+  let uptime = ''
+  if (res.running && res.startedAt) {
+    const mins = Math.max(0, Math.round((Date.now() - new Date(res.startedAt).getTime()) / 60000))
+    uptime = mins >= 60 ? `　·　${Math.floor(mins / 60)}h${mins % 60}m` : `　·　${mins}m`
+  }
   text.textContent = res.running
-    ? `${T('后台监视中')}（pid ${res.pid}）`
+    ? `${T('后台监视中')}（pid ${res.pid}${uptime}）`
     : T('后台监视未运行，保存文件不会触发检查')
   btn.textContent = res.running ? T('已在运行') : T('启动监视')
   btn.disabled = res.running

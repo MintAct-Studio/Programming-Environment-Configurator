@@ -680,7 +680,26 @@ function showMiniPrompt({ title, body }) {
     logger.warn('daemon', `小窗口显示失败：${err.message}`)
   }
 }
-/** 停掉可能在跑的守护进程（主程序启动时调用，避免两边重复提醒） */
+
+/** 守护进程在跑就返回 true，不在就拉起来 */
+function daemonAlive() {
+  try {
+    const pid = Number((fss.readFileSync(DAEMON_PID, 'utf8').split('\n')[0] || '').trim()) || 0
+    if (!pid) return 0
+    process.kill(pid, 0)
+    return pid
+  } catch {
+    return 0
+  }
+}
+
+function ensureDaemon() {
+  if (process.argv.includes('--watch-daemon')) return true
+  if (daemonAlive()) return true
+  spawnDaemon()
+  return false
+}
+/** 停掉可能在跑的守护进程（仅用于手动停止/测试） */
 function stopDaemon() {
   try {
     const raw = fss.readFileSync(DAEMON_PID, 'utf8').trim()
@@ -722,7 +741,15 @@ function spawnDaemon() {
 async function runWatchDaemon() {
   // 守护模式跑在 logger.init 之前，这里自己先初始化一次，否则一条日志都留不下
   logger.init(path.join(pickInstallRoot(), '.autoed', 'logs'))
-  fss.writeFileSync(DAEMON_PID, String(process.pid))
+
+  // 守护进程必须"活着"：任何未捕获异常都只记录，不退出
+  process.on('uncaughtException', (err) => {
+    logger.error('daemon', `未捕获异常（已忽略）：${(err && err.stack) || err}`)
+  })
+  process.on('unhandledRejection', (err) => {
+    logger.error('daemon', `未处理的 Promise 拒绝（已忽略）：${(err && err.stack) || err}`)
+  })
+  fss.writeFileSync(DAEMON_PID, `${process.pid}\n${new Date().toISOString()}\n`, 'utf8')
   logger.info('daemon', `守护进程启动 pid=${process.pid}`)
   app.on('will-quit', () => {
     try {
@@ -866,6 +893,25 @@ async function runWatchDaemon() {
 
   await syncGlobal()
   setInterval(syncGlobal, 45000)
+
+  // 每 10 分钟重建一次监听：休眠唤醒后 Windows 的递归监听偶尔会静默失效
+  setInterval(() => {
+    const configs = [...active.values()].map((r) => ({
+      folder: r.folder,
+      pythonExe: r.pythonExe,
+      installRoot: r.installRoot
+    }))
+    for (const [, rec] of active) {
+      try {
+        if (rec.stop) rec.stop()
+      } catch {
+        /* ignore */
+      }
+    }
+    active.clear()
+    configs.forEach(attach)
+    logger.info('daemon', `已重建 ${configs.length} 个目录监听`)
+  }, 10 * 60 * 1000)
 
   // 显式列表变化时对齐（用户手动加的目录）
   setInterval(async () => {
@@ -1122,8 +1168,9 @@ app.whenReady().then(async () => {
     return
   }
 
-  // 主程序启动前先把常驻监视停掉，避免两边同时提醒
-  stopDaemon()
+  // 主程序启动时不要停掉守护进程：它要从开机一直活到关机。
+  // 主程序这边只保证它活着，不抢它的活。
+  ensureDaemon()
 
   // 更名后 userData 目录变了，先把旧版设置搬过来
   await migrateLegacySettings()
@@ -1376,8 +1423,11 @@ app.whenReady().then(async () => {
   // ---- 守护进程状态 ----
   ipcMain.handle('daemon:status', async () => {
     let pid = 0
+    let startedAt = ''
     try {
-      pid = Number(fss.readFileSync(DAEMON_PID, 'utf8').trim()) || 0
+      const raw = fss.readFileSync(DAEMON_PID, 'utf8').split('\n')
+      pid = Number((raw[0] || '').trim()) || 0
+      startedAt = (raw[1] || '').trim()
     } catch {
       pid = 0
     }
@@ -1395,6 +1445,7 @@ app.whenReady().then(async () => {
       ok: true,
       running: alive,
       pid: alive ? pid : 0,
+      startedAt: alive ? startedAt : '',
       watchGlobal: s.watchGlobal !== false
     }
   })
@@ -1542,6 +1593,14 @@ app.whenReady().then(async () => {
         await persist((s.watchedFolders || []).filter((w) => w.folder !== folder))
         return { ok: true, watched: [...watched.keys()] }
       }
+      // 主程序不再自己开 watcher：交给常驻守护进程，避免双份通知
+      ensureDaemon()
+      const cur = (await readSettings()).watchedFolders || []
+      if (!cur.some((w) => w.folder === folder)) {
+        await persist([...cur, { folder, pythonExe: String(payload.pythonExe || ''), installRoot: String(payload.installRoot || '') }])
+      }
+      return { ok: true, watched: [folder] }
+
       if (!watched.has(folder)) {
         const rec = {
           pythonExe: String(payload.pythonExe || ''),
@@ -2518,7 +2577,7 @@ app.whenReady().then(async () => {
   // 主程序退出后，把常驻监视接回来（否则关掉窗口就没人盯着了）
   app.on('will-quit', () => {
     // 同步拉起：这里不能 await，否则进程先退出了
-    if (autostartEnabled && !process.argv.includes('--watch-daemon')) spawnDaemon()
+    if (autostartEnabled && !process.argv.includes('--watch-daemon')) ensureDaemon()
   })
 
   app.on('activate', () => {
