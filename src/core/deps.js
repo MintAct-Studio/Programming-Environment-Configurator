@@ -466,8 +466,10 @@ async function looksLikeProject(dir) {
   // 封顶，避免 "文件越多分越高" 把库目录顶到最前面
   score += Math.min(pyFiles, 3) * 2
   score += Math.min(cFiles, 3) * 2
+  const hasManifest =
+    names.has('pyproject.toml') || names.has('requirements.txt') || names.has('setup.py') || names.has('pipfile')
   if (names.has('cmakelists.txt')) score += 4
-  if (names.has('pyproject.toml') || names.has('requirements.txt') || names.has('setup.py')) score += 3
+  if (hasManifest) score += 3
   // IDE / 环境标记：源码可能在子目录里，这些标记是更强的信号
   if (names.has('.idea')) score += 4
   if (names.has('.vscode')) score += 1
@@ -565,7 +567,16 @@ async function discoverProjects(opts = {}) {
   // 给每个项目配解释器（自带的优先）
   const out = []
   for (const p of found) {
-    out.push({ ...p, pythonExe: await projectInterpreter(p.folder) })
+    const hasManifest = await fsp
+      .access(path.join(p.folder, 'requirements.txt'))
+      .then(() => true)
+      .catch(() =>
+        fsp
+          .access(path.join(p.folder, 'pyproject.toml'))
+          .then(() => true)
+          .catch(() => false)
+      )
+    out.push({ ...p, hasManifest, pythonExe: await projectInterpreter(p.folder) })
   }
   return out.sort((a, b) => b.score - a.score).slice(0, maxProjects)
 }

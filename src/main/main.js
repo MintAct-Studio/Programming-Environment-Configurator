@@ -1850,9 +1850,10 @@ app.whenReady().then(async () => {
           excludePaths: [root, app.getAppPath()]
         })
         for (const p of discovered) {
-          if (!folders.some((w) => w.folder === p.folder)) {
-            folders.push({ folder: p.folder, pythonExe: p.pythonExe || '', installRoot: root })
-          }
+          if (folders.some((w) => w.folder === p.folder)) continue
+          // 没有自己的 venv、也没有依赖清单的项目，用默认解释器查会大面积误报，跳过
+          if (!p.pythonExe && !p.hasManifest) continue
+          folders.push({ folder: p.folder, pythonExe: p.pythonExe || '', installRoot: root })
         }
       } catch (err) {
         logger.warn('deps', `启动扫描发现项目失败：${err.message}`)
