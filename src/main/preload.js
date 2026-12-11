@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('autoed', {
   monitorSample: () => ipcRenderer.invoke('monitor:sample'),
   // 依赖体检
   depsPythons: () => ipcRenderer.invoke('deps:pythons'),
+  depsJetbrains: () => ipcRenderer.invoke('deps:jetbrains'),
   depsPickFolder: () => ipcRenderer.invoke('deps:pickFolder'),
   depsPickPython: () => ipcRenderer.invoke('deps:pickPython'),
   depsTestNotify: (payload) => ipcRenderer.invoke('deps:testNotify', payload),

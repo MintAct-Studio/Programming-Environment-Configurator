@@ -370,7 +370,7 @@ function applyAutostart(enabled) {
     app.setLoginItemSettings({
       openAtLogin: Boolean(enabled),
       path: process.execPath,
-      args: isDev ? [path.resolve(app.getAppPath()), '--scan-only'] : ['--scan-only']
+      args: isDev ? [path.resolve(app.getAppPath()), '--watch-daemon'] : ['--watch-daemon']
     })
     const now = app.getLoginItemSettings({ path: process.execPath }).openAtLogin
     logger.info('autostart', `开机自启 ${enabled ? '开启' : '关闭'}（当前状态 ${now}）`)
@@ -623,6 +623,175 @@ function createWindow() {
 }
 
 
+/* ---------------- 常驻监视守护进程（无界面） ---------------- */
+
+const DAEMON_PID = path.join(os.tmpdir(), 'modelenv-daemon.pid')
+
+/** 停掉可能在跑的守护进程（主程序启动时调用，避免两边重复提醒） */
+function stopDaemon() {
+  try {
+    const raw = fss.readFileSync(DAEMON_PID, 'utf8').trim()
+    const pid = Number(raw)
+    if (!pid || pid === process.pid) return
+    // 只杀自家进程，防止 PID 被系统回收后误杀
+    const child = spawn('taskkill', ['/pid', String(pid), '/f'], { windowsHide: true, stdio: 'ignore' })
+    child.on('error', () => {})
+    logger.info('daemon', `已停止常驻监视进程 pid=${pid}`)
+  } catch {
+    /* 没有守护进程 */
+  } finally {
+    try {
+      fss.unlinkSync(DAEMON_PID)
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 拉起常驻监视（主程序退出时调用） */
+function spawnDaemon() {
+  try {
+    const args = app.isPackaged
+      ? ['--watch-daemon']
+      : [path.resolve(app.getAppPath()), '--watch-daemon']
+    const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true })
+    child.unref()
+    logger.info('daemon', '已拉起常驻监视进程')
+  } catch (err) {
+    logger.warn('daemon', `拉起守护进程失败：${err.message}`)
+  }
+}
+
+/**
+ * 守护进程主体：常驻、无界面、盯着所有已配置目录。
+ * 一旦某个目录里出现新的缺失依赖，就弹系统通知（带安装按钮）。
+ */
+async function runWatchDaemon() {
+  // 守护模式跑在 logger.init 之前，这里自己先初始化一次，否则一条日志都留不下
+  logger.init(path.join(pickInstallRoot(), '.autoed', 'logs'))
+  fss.writeFileSync(DAEMON_PID, String(process.pid))
+  logger.info('daemon', `守护进程启动 pid=${process.pid}`)
+  app.on('will-quit', () => {
+    try {
+      fss.unlinkSync(DAEMON_PID)
+    } catch {
+      /* ignore */
+    }
+  })
+
+  const settings = await readSettings()
+  const folders = Array.isArray(settings.watchedFolders) ? settings.watchedFolders : []
+  if (!folders.length) {
+    logger.info('daemon', '没有任何监视目录，退出')
+    app.quit()
+    return
+  }
+
+  logger.info('daemon', `常驻监视启动（${folders.length} 个目录）`)
+
+  const active = new Map() // folder -> record
+
+  const notifyIfMissing = async (rec) => {
+    let result = null
+    try {
+      result = await deps.scan({
+        folder: rec.folder,
+        installRoot: rec.installRoot || pickInstallRoot(),
+        pythonExe: rec.pythonExe || null
+      })
+    } catch (err) {
+      logger.warn('daemon', `扫描 ${rec.folder} 失败：${err.message}`)
+      return
+    }
+
+    const missing = result.missingPython || []
+    const cmakeMissing = (result.cmake && result.cmake.missing) || []
+    if (!missing.length && !cmakeMissing.length) {
+      rec.lastKey = ''
+      return
+    }
+
+    const key = [
+      ...missing.map((m) => `pkg:${m.package}`),
+      ...cmakeMissing.map((m) => `cmake:${m.name}`)
+    ]
+      .sort()
+      .join('|')
+    const now = Date.now()
+    if (key === rec.lastKey && now - rec.lastNotifyAt < 60000) return
+    rec.lastKey = key
+    rec.lastNotifyAt = now
+
+    const s = await readSettings()
+    if (s.notifyMissingDeps === false) return
+
+    const names = [...missing.map((m) => m.package), ...cmakeMissing.map((m) => m.name)]
+    const total = names.length
+    const body = names.slice(0, 4).join('、') + (names.length > 4 ? ' 等' : '')
+
+    // 待安装清单：通知按钮点进来时读
+    try {
+      fss.writeFileSync(
+        DEPS_PAYLOAD,
+        JSON.stringify({
+          folder: rec.folder,
+          pythonExe: rec.pythonExe,
+          installRoot: rec.installRoot,
+          packages: missing.map((m) => m.package),
+          result
+        }),
+        'utf8'
+      )
+    } catch {
+      /* ignore */
+    }
+
+    logger.info('daemon', `发现缺失（${rec.folder}）：${names.join(', ')}`)
+    await showToastWithButtons({
+      title: `检测到 ${total} 个依赖未安装`,
+      body,
+      lang: s.locale
+    })
+  }
+
+  const attach = (w) => {
+    if (active.has(w.folder)) return
+    const rec = {
+      folder: w.folder,
+      pythonExe: w.pythonExe || '',
+      installRoot: w.installRoot || pickInstallRoot(),
+      lastKey: '',
+      lastNotifyAt: 0,
+      stop: null
+    }
+    try {
+      rec.stop = deps.watchFolder(w.folder, () => {
+        notifyIfMissing(rec)
+      })
+      active.set(w.folder, rec)
+    } catch (err) {
+      logger.warn('daemon', `监视 ${w.folder} 失败：${err.message}`)
+    }
+  }
+
+  folders.forEach(attach)
+
+  // 用户在界面里加了目录，这里每 20 秒对齐一次
+  setInterval(async () => {
+    const s2 = await readSettings()
+    const next = Array.isArray(s2.watchedFolders) ? s2.watchedFolders : []
+    for (const w of next) attach(w)
+    for (const [folder, rec] of active) {
+      if (!next.some((w) => w.folder === folder)) {
+        rec.stop()
+        active.delete(folder)
+      }
+    }
+  }, 20000)
+
+  // 常驻：不退出
+}
+
 /* ---------------- 开机扫描模块（无主界面） ---------------- */
 
 const DEPS_PAYLOAD = path.join(os.tmpdir(), 'modelenv-deps.json')
@@ -856,11 +1025,20 @@ app.whenReady().then(async () => {
     return
   }
 
-  // 开机只跑扫描模块：不建主界面，有缺失才弹提示
+  // 常驻监视模式：无界面，开机后一直盯着项目目录
+  if (process.argv.includes('--watch-daemon')) {
+    await runWatchDaemon()
+    return
+  }
+
+  // 老的一次性扫描模式（保留给手动调试）
   if (process.argv.includes('--scan-only')) {
     await runScanOnlyMode()
     return
   }
+
+  // 主程序启动前先把常驻监视停掉，避免两边同时提醒
+  stopDaemon()
 
   // 更名后 userData 目录变了，先把旧版设置搬过来
   await migrateLegacySettings()
@@ -1127,6 +1305,14 @@ app.whenReady().then(async () => {
 
   // ---- 依赖体检 ----
   const watched = new Map() // folder -> stop fn
+
+  ipcMain.handle('deps:jetbrains', async () => {
+    try {
+      return { ok: true, list: await deps.jetbrainsProjects() }
+    } catch (err) {
+      return { ok: false, error: err.message, list: [] }
+    }
+  })
 
   ipcMain.handle('deps:pythons', async () => {
     const root = String((await readSettings()).lastInstallRoot || '').trim() || pickInstallRoot()
@@ -2190,6 +2376,15 @@ app.whenReady().then(async () => {
       startupDependencyScan().catch((err) => logger.warn('deps', `开机扫描失败：${err.message}`))
     }, 3500)
   }
+
+  // 主程序退出后，把常驻监视接回来（否则关掉窗口就没人盯着了）
+  app.on('will-quit', () => {
+    readSettings()
+      .then((s) => {
+        if (s.autostart !== false && !process.argv.includes('--watch-daemon')) spawnDaemon()
+      })
+      .catch(() => {})
+  })
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

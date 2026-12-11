@@ -1725,3 +1725,18 @@ html.is-detached .panel {
 }
 .prompt__hint { font-size: 12px; color: #7f8ea6; line-height: 1.7; margin-bottom: 18px; }
 .prompt__actions { display: flex; gap: 10px; justify-content: flex-end; }
+
+/* ---------- IDE 项目提示 ---------- */
+.deps__ide { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
+.deps__ide[hidden] { display: none; }
+.ide-row {
+  display: flex; align-items: center; gap: 10px;
+  border: 1px solid var(--line); border-radius: 9px;
+  padding: 8px 12px; background: rgba(91, 140, 255, .05);
+}
+.ide-row__tag {
+  font-size: 10.5px; padding: 2px 8px; border-radius: 999px;
+  background: rgba(91, 140, 255, .14); color: #8fb4ff; border: 1px solid rgba(91, 140, 255, .3);
+  flex: none;
+}
+.ide-row__name { flex: 1; font-size: 12px; color: #b9c7dc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

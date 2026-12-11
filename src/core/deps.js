@@ -10,6 +10,7 @@
 const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const path = require('node:path')
+const os = require('node:os')
 const { spawn } = require('node:child_process')
 
 const MAX_FILES = 400
@@ -376,6 +377,56 @@ function checkToolchain() {
     builder: which(['ninja', 'mingw32-make', 'make'])
   }
 }
+
+/* ------------------------- IDE 项目发现 ------------------------- */
+
+/**
+ * 从 JetBrains 的 recentProjects.xml 里读出最近打开的项目目录。
+ * PyCharm / CLion / IDEA 都是这个格式，路径里的 $USER_HOME$ 要展开。
+ */
+async function jetbrainsProjects() {
+  const out = []
+  const seen = new Set()
+  const base = path.join(os.homedir(), 'AppData', 'Roaming', 'JetBrains')
+  const expand = (p) =>
+    String(p)
+      .replace(/^\$USER_HOME\$/i, os.homedir())
+      .replace(/\//g, path.sep)
+
+  let dirs = []
+  try {
+    dirs = await fsp.readdir(base, { withFileTypes: true })
+  } catch {
+    return out
+  }
+
+  for (const ent of dirs) {
+    if (!ent.isDirectory()) continue
+    const ide = ent.name
+    // air / consentOptions 这类不是 IDE 目录，跳过
+    if (!/^(PyCharm|CLion|IDEA|IntelliJIdea|WebStorm|GoLand|Rider|DataGrip|RustRover|PhpStorm|RubyMine)/i.test(ide)) continue
+
+    const file = path.join(base, ide, 'options', 'recentProjects.xml')
+    const raw = await fsp.readFile(file, 'utf8').catch(() => null)
+    if (!raw) continue
+
+    // entry key="$USER_HOME$/CLionProjects/untitled"
+    const re = /<entry\s+key="([^"]+)"/g
+    let m
+    while ((m = re.exec(raw))) {
+      const full = expand(m[1])
+      if (seen.has(full)) continue
+      if (!fs.existsSync(full)) continue
+      seen.add(full)
+      out.push({
+        path: full,
+        name: path.basename(full),
+        ide: ide.replace(/\d{4}\.\d+.*$/, '').replace(/^(PyCharm|CLion|IDEA|IntelliJ.*)$/i, '$1')
+      })
+    }
+  }
+  return out
+}
 /** 一次性问 Python：这些模块哪些没装 */
 function checkPythonModules(pythonExe, modules) {
   return new Promise((resolve, reject) => {
@@ -632,6 +683,7 @@ function watchedFolders() {
 
 module.exports = {
   scan,
+  jetbrainsProjects,
   listPythons,
   installPackages,
   watchFolder,

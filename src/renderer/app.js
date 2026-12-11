@@ -2344,6 +2344,7 @@ async function scanDeps() {
 
 function openDeps() {
   $('#deps').hidden = false
+  renderIdeProjects()
   if (!$('#depsPython').options.length) loadPythons()
   window.autoed.depsWatched().then((r) => {
     if (r && r.ok && depsResult) $('#depsWatch').checked = r.list.includes(depsResult.folder)
@@ -2825,3 +2826,35 @@ if (window.autoed.onDepsPrompt) {
     await new Promise((r) => setTimeout(r, 1500))
   }
 })()
+
+// ---------------- 检测到的 IDE 项目 ----------------
+
+async function renderIdeProjects() {
+  const box = $('#depsIde')
+  if (!box) return
+  const res = await window.autoed.depsJetbrains().catch((e) => ({ ok: false, error: e.message, list: [] }))
+  box.innerHTML = ''
+  box.hidden = false
+  if (!res.ok || !res.list.length) {
+    box.append(el('div', 'deps__label', res.ok ? T('没检测到 IDE 项目') : `${T('IDE 项目读取失败')}：${res.error || ''}`))
+    return
+  }
+  box.append(el('div', 'deps__label', T('检测到这些 IDE 项目')))
+  for (const p of res.list.slice(0, 4)) {
+    const row = el('div', 'ide-row')
+    row.append(el('span', 'ide-row__tag', p.ide))
+    row.append(el('span', 'ide-row__name', `${p.name}　${p.path}`))
+    const go = el('button', 'ghost ghost--sm', T('监视这个项目'))
+    go.addEventListener('click', async () => {
+      $('#depsFolder').value = p.path
+      await scanDeps()
+      if (!$('#depsWatch').checked) {
+        $('#depsWatch').checked = true
+        $('#depsWatch').dispatchEvent(new Event('change'))
+      }
+      toast(`${T('已开始监视')}：${p.name}`)
+    })
+    row.append(go)
+    box.append(row)
+  }
+}
