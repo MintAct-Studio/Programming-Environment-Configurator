@@ -626,7 +626,60 @@ function createWindow() {
 /* ---------------- 常驻监视守护进程（无界面） ---------------- */
 
 const DAEMON_PID = path.join(os.tmpdir(), 'modelenv-daemon.pid')
+// 启动时缓存，退出钩子里不能再异步读设置（进程会先退出）
+let autostartEnabled = true
 
+
+/** 桌面右下角的小提示窗口（系统通知不可用时的兜底） */
+function showMiniPrompt({ title, body }) {
+  try {
+    const win = new BrowserWindow({
+      width: 400,
+      height: 176,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      show: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'scan-preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false
+      }
+    })
+    win.setAlwaysOnTop(true, 'screen-saver')
+    win.loadFile(path.join(__dirname, '../renderer/scan.html'), { query: { title, text: body } })
+    win.once('ready-to-show', () => {
+      try {
+        const area = screen.getPrimaryDisplay().workArea
+        const b = win.getBounds()
+        win.setBounds({
+          x: Math.round(area.x + area.width - b.width - 14),
+          y: Math.round(area.y + area.height - b.height - 14),
+          width: b.width,
+          height: b.height
+        })
+      } catch {
+        /* 定位失败用默认位置 */
+      }
+      win.show()
+      setTimeout(() => {
+        if (!win.isDestroyed()) win.close()
+      }, 20000)
+    })
+    ipcMain.handle('scan:decide', async (_event, payload = {}) => {
+      const action = payload.action
+      if (action === 'install') {
+        launchFullAppWithInstall(null)
+      }
+      if (!win.isDestroyed()) win.close()
+      return { ok: true }
+    })
+  } catch (err) {
+    logger.warn('daemon', `小窗口显示失败：${err.message}`)
+  }
+}
 /** 停掉可能在跑的守护进程（主程序启动时调用，避免两边重复提醒） */
 function stopDaemon() {
   try {
@@ -748,11 +801,15 @@ async function runWatchDaemon() {
     }
 
     logger.info('daemon', `发现缺失（${rec.folder}）：${names.join(', ')}`)
-    await showToastWithButtons({
+    const ok = await showToastWithButtons({
       title: `检测到 ${total} 个依赖未安装`,
       body,
       lang: s.locale
     })
+    if (!ok) {
+      logger.warn('daemon', '系统通知不可用，改用桌面小窗口')
+      showMiniPrompt({ title: `检测到 ${total} 个依赖未安装`, body })
+    }
   }
 
   const attach = (w) => {
@@ -1315,6 +1372,58 @@ app.whenReady().then(async () => {
   let lastPromptPayload = null
   ipcMain.handle('deps:lastPrompt', async () => lastPromptPayload)
   ipcMain.handle('deps:lastMissing', async () => lastMissingPayload)
+
+  // ---- 守护进程状态 ----
+  ipcMain.handle('daemon:status', async () => {
+    let pid = 0
+    try {
+      pid = Number(fss.readFileSync(DAEMON_PID, 'utf8').trim()) || 0
+    } catch {
+      pid = 0
+    }
+    let alive = false
+    if (pid) {
+      try {
+        process.kill(pid, 0)
+        alive = true
+      } catch {
+        alive = false
+      }
+    }
+    const s = await readSettings()
+    return {
+      ok: true,
+      running: alive,
+      pid: alive ? pid : 0,
+      watchGlobal: s.watchGlobal !== false
+    }
+  })
+
+  ipcMain.handle('daemon:start', async () => {
+    // 已经在跑就不重复启动
+    let pid = 0
+    try {
+      pid = Number(fss.readFileSync(DAEMON_PID, 'utf8').trim()) || 0
+    } catch {
+      pid = 0
+    }
+    if (pid) {
+      try {
+        process.kill(pid, 0)
+        return { ok: true, already: true }
+      } catch {
+        /* 已退出，继续启动 */
+      }
+    }
+    spawnDaemon()
+    await new Promise((r) => setTimeout(r, 1200))
+    return { ok: true }
+  })
+
+  ipcMain.handle('daemon:stop', async () => {
+    stopDaemon()
+    return { ok: true }
+  })
 
   // ---- 开机自启 ----
   ipcMain.handle('autostart:get', async () => {
@@ -2398,6 +2507,7 @@ app.whenReady().then(async () => {
   // 开机自启：保持注册表与实际设置一致，并做一次依赖扫描
   const bootSettings = await readSettings().catch(() => ({}))
   const autostartOn = bootSettings.autostart !== false
+  autostartEnabled = autostartOn
   if (autostartOn) applyAutostart(true)
   if (autostartOn || process.argv.includes('--startup')) {
     setTimeout(() => {
@@ -2407,11 +2517,8 @@ app.whenReady().then(async () => {
 
   // 主程序退出后，把常驻监视接回来（否则关掉窗口就没人盯着了）
   app.on('will-quit', () => {
-    readSettings()
-      .then((s) => {
-        if (s.autostart !== false && !process.argv.includes('--watch-daemon')) spawnDaemon()
-      })
-      .catch(() => {})
+    // 同步拉起：这里不能 await，否则进程先退出了
+    if (autostartEnabled && !process.argv.includes('--watch-daemon')) spawnDaemon()
   })
 
   app.on('activate', () => {

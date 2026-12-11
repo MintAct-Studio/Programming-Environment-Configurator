@@ -1740,3 +1740,18 @@ html.is-detached .panel {
   flex: none;
 }
 .ide-row__name { flex: 1; font-size: 12px; color: #b9c7dc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- 守护进程状态 ---------- */
+.deps__daemon {
+  display: flex; align-items: center; gap: 9px;
+  margin-top: 14px; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: 9px;
+  font-size: 12px; color: var(--muted);
+  background: rgba(255, 255, 255, .02);
+}
+.deps__daemon .dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #6b7280; flex: none;
+}
+.deps__daemon .dot--on { background: #3ddc8c; box-shadow: 0 0 8px rgba(61, 220, 140, .7); }
+.deps__daemon .dot--off { background: #f87171; box-shadow: 0 0 8px rgba(248, 113, 113, .6); }
+.deps__daemon span:nth-child(2) { flex: 1; }

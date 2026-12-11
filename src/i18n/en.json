@@ -516,5 +516,10 @@
   "监视这个项目": "Watch this project",
   "已开始监视": "Now watching",
   "没检测到 IDE 项目": "No IDE projects found",
-  "IDE 项目读取失败": "Failed to read IDE projects"
+  "IDE 项目读取失败": "Failed to read IDE projects",
+  "后台监视中": "Watching in background",
+  "后台监视未运行，保存文件不会触发检查": "Background watcher is not running - saving files will not trigger a check",
+  "启动监视": "Start watcher",
+  "已在运行": "Running",
+  "正在启动…": "Starting..."
 }

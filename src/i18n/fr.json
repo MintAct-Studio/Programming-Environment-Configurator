@@ -516,5 +516,10 @@
   "监视这个项目": "Surveiller ce projet",
   "已开始监视": "Surveillance demarree",
   "没检测到 IDE 项目": "Aucun projet IDE trouve",
-  "IDE 项目读取失败": "Echec de lecture des projets IDE"
+  "IDE 项目读取失败": "Echec de lecture des projets IDE",
+  "后台监视中": "Surveillance en arriere-plan",
+  "后台监视未运行，保存文件不会触发检查": "La surveillance en arriere-plan est arretee : enregistrer ne declenche aucun controle",
+  "启动监视": "Demarrer la surveillance",
+  "已在运行": "En cours",
+  "正在启动…": "Demarrage..."
 }

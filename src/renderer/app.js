@@ -2870,3 +2870,33 @@ async function renderIdeProjects() {
     toast(e.target.checked ? T('已开启全局监视') : T('已关闭全局监视'))
   })
 })()
+
+// ---------------- 守护进程状态 ----------------
+
+async function refreshDaemonStatus() {
+  const res = await window.autoed.daemonStatus().catch(() => null)
+  if (!res || !res.ok) return
+  const dot = $('#daemonDot')
+  const text = $('#daemonText')
+  const btn = $('#daemonStartBtn')
+  dot.className = `dot ${res.running ? 'dot--on' : 'dot--off'}`
+  text.textContent = res.running
+    ? `${T('后台监视中')}（pid ${res.pid}）`
+    : T('后台监视未运行，保存文件不会触发检查')
+  btn.textContent = res.running ? T('已在运行') : T('启动监视')
+  btn.disabled = res.running
+}
+
+$('#daemonStartBtn').addEventListener('click', async () => {
+  $('#daemonStartBtn').disabled = true
+  $('#daemonText').textContent = T('正在启动…')
+  await window.autoed.daemonStart().catch(() => {})
+  setTimeout(refreshDaemonStatus, 1600)
+})
+
+// 打开面板时刷新一次
+const _openDeps = openDeps
+openDeps = function () {
+  _openDeps()
+  refreshDaemonStatus()
+}
