@@ -2858,3 +2858,15 @@ async function renderIdeProjects() {
     box.append(row)
   }
 }
+
+// 全局监视开关
+;(async () => {
+  const box = $('#depsGlobal')
+  if (!box) return
+  const s = await window.autoed.getSettings().catch(() => ({}))
+  box.checked = s.watchGlobal !== false
+  box.addEventListener('change', async (e) => {
+    await window.autoed.setSettings({ watchGlobal: e.target.checked }).catch(() => {})
+    toast(e.target.checked ? T('已开启全局监视') : T('已关闭全局监视'))
+  })
+})()

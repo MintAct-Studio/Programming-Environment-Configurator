@@ -680,14 +680,15 @@ async function runWatchDaemon() {
   })
 
   const settings = await readSettings()
-  const folders = Array.isArray(settings.watchedFolders) ? settings.watchedFolders : []
-  if (!folders.length) {
-    logger.info('daemon', '没有任何监视目录，退出')
+  const explicit = Array.isArray(settings.watchedFolders) ? settings.watchedFolders : []
+  const watchGlobal = settings.watchGlobal !== false
+  if (!explicit.length && !watchGlobal) {
+    logger.info('daemon', '既没有监视目录也没开全局监视，退出')
     app.quit()
     return
   }
 
-  logger.info('daemon', `常驻监视启动（${folders.length} 个目录）`)
+  logger.info('daemon', `常驻监视启动（显式 ${explicit.length} 个 · 全局 ${watchGlobal ? '开' : '关'}）`) 
 
   const active = new Map() // folder -> record
 
@@ -774,19 +775,46 @@ async function runWatchDaemon() {
     }
   }
 
-  folders.forEach(attach)
+  explicit.forEach(attach)
 
-  // 用户在界面里加了目录，这里每 20 秒对齐一次
-  setInterval(async () => {
-    const s2 = await readSettings()
-    const next = Array.isArray(s2.watchedFolders) ? s2.watchedFolders : []
-    for (const w of next) attach(w)
+  const selfRoot = path.resolve(app.getAppPath()).toLowerCase()
+  const isSelf = (p) => path.resolve(p).toLowerCase().startsWith(selfRoot)
+
+  /** 全局发现：自动找到项目并挂上监视 */
+  const syncGlobal = async () => {
+    const s = await readSettings()
+    if (s.watchGlobal === false) return
+    let list = []
+    try {
+      list = await deps.discoverProjects({ maxDepth: 2, maxProjects: 24, budgetMs: 4000 })
+    } catch (err) {
+      logger.warn('daemon', `全局发现失败：${err.message}`)
+      return
+    }
+    const next = list.filter((p) => !isSelf(p.folder))
+    for (const p of next) {
+      if (active.has(p.folder)) continue
+      attach({ folder: p.folder, pythonExe: p.pythonExe || s.depsPythonExe || '', installRoot: s.lastInstallRoot })
+      logger.info('daemon', `自动纳入监视：${p.folder}`)
+    }
+    // 项目被删掉的，解绑
     for (const [folder, rec] of active) {
-      if (!next.some((w) => w.folder === folder)) {
+      if (explicit.some((w) => w.folder === folder)) continue
+      if (!fss.existsSync(folder)) {
         rec.stop()
         active.delete(folder)
       }
     }
+  }
+
+  await syncGlobal()
+  setInterval(syncGlobal, 45000)
+
+  // 显式列表变化时对齐（用户手动加的目录）
+  setInterval(async () => {
+    const s2 = await readSettings()
+    const next = Array.isArray(s2.watchedFolders) ? s2.watchedFolders : []
+    for (const w of next) attach(w)
   }, 20000)
 
   // 常驻：不退出

@@ -508,5 +508,13 @@
   "构建器": "Generateur",
   "CMake 依赖都能找到": "Tous les paquets CMake sont presents",
   "这些是 CMake 包，需要 vcpkg 或官方 SDK 安装后配置 CMAKE_PREFIX_PATH；AutoED 只负责找出来。": "Paquets CMake : installez-les via vcpkg ou le SDK officiel puis definissez CMAKE_PREFIX_PATH. Cet outil ne fait que les signaler.",
-  "查看详情": "Voir les details"
+  "查看详情": "Voir les details",
+  "全局监视（自动发现项目）": "Surveillance globale (detection auto)",
+  "已开启全局监视": "Surveillance globale activee",
+  "已关闭全局监视": "Surveillance globale desactivee",
+  "检测到这些 IDE 项目": "Projets IDE detectes",
+  "监视这个项目": "Surveiller ce projet",
+  "已开始监视": "Surveillance demarree",
+  "没检测到 IDE 项目": "Aucun projet IDE trouve",
+  "IDE 项目读取失败": "Echec de lecture des projets IDE"
 }

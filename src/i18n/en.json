@@ -508,5 +508,13 @@
   "构建器": "Builder",
   "CMake 依赖都能找到": "All CMake packages were found",
   "这些是 CMake 包，需要 vcpkg 或官方 SDK 安装后配置 CMAKE_PREFIX_PATH；AutoED 只负责找出来。": "These are CMake packages: install them with vcpkg or the official SDK, then set CMAKE_PREFIX_PATH. This tool only reports them.",
-  "查看详情": "View details"
+  "查看详情": "View details",
+  "全局监视（自动发现项目）": "Watch globally (auto-detect projects)",
+  "已开启全局监视": "Global watch enabled",
+  "已关闭全局监视": "Global watch disabled",
+  "检测到这些 IDE 项目": "Detected IDE projects",
+  "监视这个项目": "Watch this project",
+  "已开始监视": "Now watching",
+  "没检测到 IDE 项目": "No IDE projects found",
+  "IDE 项目读取失败": "Failed to read IDE projects"
 }

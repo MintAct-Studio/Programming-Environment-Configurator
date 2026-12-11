@@ -427,6 +427,128 @@ async function jetbrainsProjects() {
   }
   return out
 }
+
+/* ------------------------- 全局项目发现 ------------------------- */
+
+const HEAVY_DIRS = new Set([
+  'windows', 'program files', 'program files (x86)', 'programdata', '$recycle.bin',
+  'system volume information', 'node_modules', '.git', '.svn', 'venv', '.venv', 'env',
+  'site-packages', '__pycache__', '.idea', '.vscode', 'build', 'dist', 'out', 'target',
+  'appdata', 'cache', 'temp', 'tmp', 'recovery', 'perflogs'
+])
+
+/** 一个目录像不像"项目"：顶层有源码或 CMakeLists */
+async function looksLikeProject(dir) {
+  let entries
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true })
+  } catch {
+    return null
+  }
+  let score = 0
+  const names = new Set()
+  for (const e of entries) {
+    names.add(e.name.toLowerCase())
+    if (!e.isFile()) continue
+    const ext = path.extname(e.name).toLowerCase()
+    if (ext === '.py') score += 2
+    else if (['.c', '.cpp', '.h', '.hpp'].includes(ext)) score += 2
+  }
+  if (names.has('cmakelists.txt')) score += 3
+  if (names.has('pyproject.toml') || names.has('requirements.txt') || names.has('setup.py')) score += 2
+  return score >= 2 ? score : null
+}
+
+/** 项目自带的解释器优先 */
+async function projectInterpreter(dir) {
+  const candidates = [
+    path.join(dir, '.venv', 'Scripts', 'python.exe'),
+    path.join(dir, 'venv', 'Scripts', 'python.exe'),
+    path.join(dir, 'env', 'Scripts', 'python.exe'),
+    path.join(dir, '.venv', 'bin', 'python'),
+    path.join(dir, 'venv', 'bin', 'python')
+  ]
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p
+  }
+  return null
+}
+
+/** 全局扫描的根目录：用户目录 + 各固定盘（浅层） */
+function globalRoots() {
+  const roots = [os.homedir()]
+  if (process.platform === 'win32') {
+    for (let i = 68; i <= 90; i += 1) {
+      const letter = String.fromCharCode(i)
+      const p = `${letter}:\\`
+      if (fs.existsSync(p)) roots.push(p)
+    }
+  }
+  return [...new Set(roots)]
+}
+
+/**
+ * 全局发现项目（限定深度与时间，跳过系统/依赖目录）。
+ * @param {object} opts
+ * @param {string[]} [opts.roots]
+ * @param {number} [opts.maxDepth]
+ * @param {number} [opts.maxProjects]
+ * @param {number} [opts.budgetMs]
+ */
+async function discoverProjects(opts = {}) {
+  const roots = opts.roots || globalRoots()
+  const maxDepth = opts.maxDepth || 2
+  const maxProjects = opts.maxProjects || 40
+  const budget = Date.now() + (opts.budgetMs || 4000)
+  const found = []
+  const seen = new Set()
+  let visited = 0
+
+  async function walk(dir, depth) {
+    if (found.length >= maxProjects) return
+    if (Date.now() > budget) return
+    if (visited > 4000) return
+    visited += 1
+
+    const score = await looksLikeProject(dir)
+    if (score) {
+      if (!seen.has(dir)) {
+        seen.add(dir)
+        found.push({ folder: dir, name: path.basename(dir), score })
+      }
+      // 项目内部不再往下挖
+      return
+    }
+
+    if (depth >= maxDepth) return
+
+    let entries
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue
+      const lower = e.name.toLowerCase()
+      if (HEAVY_DIRS.has(lower)) continue
+      if (lower.startsWith('.')) continue
+      await walk(path.join(dir, e.name), depth + 1)
+    }
+  }
+
+  for (const r of roots) {
+    await walk(r, 0)
+    if (found.length >= maxProjects || Date.now() > budget) break
+  }
+
+  // 给每个项目配解释器（自带的优先）
+  const out = []
+  for (const p of found) {
+    out.push({ ...p, pythonExe: await projectInterpreter(p.folder) })
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, maxProjects)
+}
 /** 一次性问 Python：这些模块哪些没装 */
 function checkPythonModules(pythonExe, modules) {
   return new Promise((resolve, reject) => {
@@ -684,6 +806,7 @@ function watchedFolders() {
 module.exports = {
   scan,
   jetbrainsProjects,
+  discoverProjects,
   listPythons,
   installPackages,
   watchFolder,
