@@ -363,18 +363,33 @@ function createPanelWindow(panel, pos) {
  * Windows 下用登录项（HKCU，不需要管理员）；打包后指向 ModelEnv.exe，
  * 开发时指向 electron.exe 并带上项目路径。
  */
-function applyAutostart(enabled) {
+async function applyAutostart(enabled) {
   try {
     if (process.platform !== 'win32') return { ok: false, reason: 'unsupported' }
-    const isDev = !app.isPackaged
-    app.setLoginItemSettings({
-      openAtLogin: Boolean(enabled),
-      path: process.execPath,
-      args: isDev ? [path.resolve(app.getAppPath()), '--watch-daemon'] : ['--watch-daemon']
-    })
-    const now = app.getLoginItemSettings({ path: process.execPath }).openAtLogin
-    logger.info('autostart', `开机自启 ${enabled ? '开启' : '关闭'}（当前状态 ${now}）`)
-    return { ok: true, enabled: now }
+    if (enabled) {
+      await installWatchTask()
+      // 登录项负责"登录后立刻跑"，计划任务负责"死了 5 分钟内拉回"；
+      // 守护进程自身幂等，多启动一次会自己退出，不会重复提醒
+      try {
+        app.setLoginItemSettings({
+          openAtLogin: true,
+          path: process.execPath,
+          args: app.isPackaged ? ['--watch-daemon'] : [path.resolve(app.getAppPath()), '--watch-daemon']
+        })
+      } catch {
+        /* ignore */
+      }
+    } else {
+      await removeWatchTask()
+      try {
+        app.setLoginItemSettings({ openAtLogin: false })
+      } catch {
+        /* ignore */
+      }
+    }
+    const exists = await watchTaskExists()
+    logger.info('autostart', `后台监视自启 ${enabled ? '开启' : '关闭'}（计划任务 ${exists ? '存在' : '不存在'}）`)
+    return { ok: true, enabled: exists }
   } catch (err) {
     logger.warn('autostart', `设置失败：${err.message}`)
     return { ok: false, reason: err.message }
@@ -623,6 +638,59 @@ function createWindow() {
 }
 
 
+
+/* ---------------- 计划任务式自启（崩溃自动拉回） ---------------- */
+
+const WATCH_TASK = 'ModelEnvWatch'
+
+/**
+ * 用计划任务代替登录项：
+ *  - 登录时启动
+ *  - 之后每 5 分钟检查一次，进程不在了就拉起来
+ *  - 已在运行时忽略新实例（IgnoreNew）
+ * 全部在当前用户下完成，不需要管理员。
+ */
+function installWatchTask() {
+  return new Promise((resolve) => {
+    try {
+      const args = app.isPackaged ? '--watch-daemon' : `"${path.resolve(app.getAppPath())}" --watch-daemon`
+      const tr = `"${process.execPath}" ${args}`
+
+      // 复制一份到任务计划目录，避免依赖当前会话路径
+      const child = spawn('schtasks', ['/Create', '/TN', WATCH_TASK, '/TR', tr, '/SC', 'MINUTE', '/MO', '5', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore'
+      })
+      child.on('exit', (code) => {
+        logger.info('autostart', `计划任务安装 ${code === 0 ? '成功' : '失败(' + code + ')'}`)
+        resolve({ ok: code === 0 })
+      })
+      child.on('error', () => resolve({ ok: false }))
+    } catch (err) {
+      logger.warn('autostart', `计划任务安装失败：${err.message}`)
+      resolve({ ok: false })
+    }
+  })
+}
+function removeWatchTask() {
+  return new Promise((resolve) => {
+    const child = spawn('schtasks', ['/Delete', '/TN', WATCH_TASK, '/F'], { windowsHide: true, stdio: 'ignore' })
+    child.on('exit', () => {
+      logger.info('autostart', '计划任务已移除')
+      resolve({ ok: true })
+    })
+    child.on('error', () => resolve({ ok: false }))
+  })
+}
+
+/** 查询计划任务是否存在 */
+function watchTaskExists() {
+  return new Promise((resolve) => {
+    const child = spawn('schtasks', ['/Query', '/TN', WATCH_TASK], { windowsHide: true, stdio: 'ignore' })
+    child.on('exit', (code) => resolve(code === 0))
+    child.on('error', () => resolve(false))
+  })
+}
 /* ---------------- 常驻监视守护进程（无界面） ---------------- */
 
 const DAEMON_PID = path.join(os.tmpdir(), 'modelenv-daemon.pid')
@@ -741,6 +809,14 @@ function spawnDaemon() {
 async function runWatchDaemon() {
   // 守护模式跑在 logger.init 之前，这里自己先初始化一次，否则一条日志都留不下
   logger.init(path.join(pickInstallRoot(), '.autoed', 'logs'))
+
+  // 已有存活实例就退出（计划任务每 5 分钟会调一次，必须幂等）
+  const runningPid = daemonAlive()
+  if (runningPid && runningPid !== process.pid) {
+    logger.info('daemon', `已有守护进程 ${runningPid} 在运行，本实例退出`)
+    app.quit()
+    return
+  }
 
   // 守护进程必须"活着"：任何未捕获异常都只记录，不退出
   process.on('uncaughtException', (err) => {
@@ -1494,14 +1570,13 @@ app.whenReady().then(async () => {
   // ---- 开机自启 ----
   ipcMain.handle('autostart:get', async () => {
     try {
-      const s = app.getLoginItemSettings({ path: process.execPath })
-      return { ok: true, enabled: s.openAtLogin }
+      return { ok: true, enabled: await watchTaskExists() }
     } catch (err) {
       return { ok: false, reason: err.message, enabled: false }
     }
   })
   ipcMain.handle('autostart:set', async (_event, payload = {}) => {
-    const res = applyAutostart(Boolean(payload.enabled))
+    const res = await applyAutostart(Boolean(payload.enabled))
     await writeSettings({ ...(await readSettings()), autostart: Boolean(payload.enabled) })
     return res
   })
@@ -2582,7 +2657,7 @@ app.whenReady().then(async () => {
   const bootSettings = await readSettings().catch(() => ({}))
   const autostartOn = bootSettings.autostart !== false
   autostartEnabled = autostartOn
-  if (autostartOn) applyAutostart(true)
+  if (autostartOn) applyAutostart(true).catch(() => {})
   if (autostartOn || process.argv.includes('--startup')) {
     setTimeout(() => {
       startupDependencyScan().catch((err) => logger.warn('deps', `开机扫描失败：${err.message}`))
